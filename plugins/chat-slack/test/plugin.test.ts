@@ -385,63 +385,68 @@ describe("Verdrahtung mit dem Server (Plan-Bindung)", () => {
   describe("Anlegen als Antwort in einem Thread (Bezug ohne Plan)", () => {
     const root = "C1:1786000000.000100";
     const create = message({ ts: "1786000100.000100", thread_ts: "1786000000.000100", text: "<@UBOT> neu Baue Y" });
-    const create2 = "C1:1786000100.000100";
+    const createRef = "C1:1786000100.000100";
+    const confirmed = "C1:1786000200.000100"; // Antwort des Servers „Aufgabe angelegt“, vom Server mit der Aufgabe verknüpft
     const answer = message({ ts: "1786000300.000100", thread_ts: "1786000000.000100", text: "Antwort auf die Rückfrage" });
+    const mentionAnswer = message({ ts: "1786000350.000100", thread_ts: "1786000000.000100", text: "<@UBOT> 1: ja" });
+    const later = message({ ts: "1786000400.000100", thread_ts: "1786000000.000100", text: "2: nein" });
+    const confirm = { "chat.postMessage": [ok({ channel: "C1", ts: "1786000200.000100" })] };
 
-    it("(a) Bezug ist die auslösende Nachricht, nicht die Wurzel; (d) ohne Befehl bleibt es die Wurzel", async () => {
-      const t = make();
-      const first = await t.chat.translate(eventsApi("e1", create));
-      expect(first?.replyTo).toBe(root); // die Nachricht ist nicht ihr eigener Bezug
-      const next = await t.chat.translate(eventsApi("e2", answer));
-      expect(next?.replyTo).toBe(create2);
+    it("(a) Bezug ist die Bestätigung „Aufgabe angelegt“, nicht die Wurzel; (d) ohne Bestätigung bleibt es die Wurzel", async () => {
+      const t = make(confirm);
+      expect((await t.chat.translate(eventsApi("e1", create)))?.replyTo).toBe(root);
+      expect((await t.chat.reply(createRef, "Aufgabe angelegt: Baue Y\nhttps://quine.example/tasks/1")).ref).toBe(confirmed);
+      expect((await t.chat.translate(eventsApi("e2", answer)))?.replyTo).toBe(confirmed);
       const plain = make();
       expect((await plain.chat.translate(eventsApi("e3", answer)))?.replyTo).toBe(root);
       // (e) Wurzel selbst: weiter ohne replyTo
       expect(await t.chat.translate(eventsApi("e4", message({ thread_ts: "1786000000.000100" })))).not.toHaveProperty("replyTo");
     });
 
-    it("(b) nach einem Neustart kommt der Bezug aus dem Verlauf", async () => {
-      const t = make({ "conversations.replies": [ok({ messages: [{ ts: "1786000000.000100", user: "U42", text: "x" }, { ts: "1786000100.000100", user: "U42", text: "<@UBOT> neu Baue Y" }, { ts: "1786000200.000100", user: "UBOT", text: "Aufgabe angelegt" }, { ts: "1786000250.000100", user: "U42", text: "Kommentar" }] })] });
-      expect((await t.chat.translate(eventsApi("e1", answer)))?.replyTo).toBe(create2);
+    it("(b) nach einem Neustart kommt der Bezug aus dem Verlauf (erste eigene Bestätigung)", async () => {
+      const t = make({ "conversations.replies": [ok({ messages: [{ ts: "1786000000.000100", user: "U42", text: "x" }, { ts: "1786000100.000100", user: "U42", text: "<@UBOT> neu Baue Y" }, { ts: "1786000200.000100", user: "UBOT", text: "Aufgabe angelegt: Baue Y" }, { ts: "1786000250.000100", user: "U42", text: "Kommentar" }, { ts: "1786000260.000100", user: "UBOT", text: "Aufgabe angelegt: Baue Z" }] })] });
+      expect((await t.chat.translate(eventsApi("e1", answer)))?.replyTo).toBe(confirmed);
+      expect((await t.chat.translate(eventsApi("e2", later)))?.replyTo).toBe(confirmed); // gemerkt, kein zweiter Verlaufsabruf
     });
 
     it("(c) mit Plan-Nachricht hat der Plan Vorrang", async () => {
-      const t = make({ "chat.postMessage": [ok({ channel: "C1", ts: "1786000200.000100" })] });
+      const t = make({ "chat.postMessage": [ok({ channel: "C1", ts: "1786000200.000100" }), ok({ channel: "C1", ts: "1786000250.000100" })] });
       await t.chat.translate(eventsApi("e1", create));
+      await t.chat.reply(createRef, "Aufgabe angelegt: Baue Y");
       const { ref } = await t.chat.reply(root, "Plan", { buttons: [{ id: "approve", label: "Freigeben" }] });
       expect((await t.chat.translate(eventsApi("e2", answer)))?.replyTo).toBe(ref);
     });
 
-    const mentionAnswer = message({ ts: "1786000150.000100", thread_ts: "1786000000.000100", text: "<@UBOT> 1: ja" });
-    const later = message({ ts: "1786000400.000100", thread_ts: "1786000000.000100", text: "2: nein" });
-
-    it("(f) Aufgabe an der Wurzel: eine Antwort mit Erwähnung wird kein Auslöser, Folgeantworten beziehen sich weiter auf die Wurzel", async () => {
-      const t = make();
+    it("(f) Aufgabe an der Wurzel: Antwort mit Erwähnung ändert den Bezug nicht", async () => {
+      const t = make(confirm);
       expect(await t.chat.translate(eventsApi("e0", message({ text: "<@UBOT> Baue X" })))).not.toHaveProperty("replyTo");
-      expect((await t.chat.translate(eventsApi("e1", mentionAnswer)))?.replyTo).toBe(root);
-      expect((await t.chat.translate(eventsApi("e2", later)))?.replyTo).toBe(root);
+      await t.chat.reply(root, "Aufgabe angelegt: Baue X");
+      expect((await t.chat.translate(eventsApi("e1", mentionAnswer)))?.replyTo).toBe(confirmed);
+      expect((await t.chat.translate(eventsApi("e2", later)))?.replyTo).toBe(confirmed);
     });
 
-    it("(g) nach dem Anlegen im Thread: Erwähnung und zweites `neu` ändern den Auslöser nicht", async () => {
-      const t = make();
+    it("(g) Erwähnung und zweites `neu` nach dem Anlegen ändern den Bezug nicht; eine spätere Bestätigung auch nicht", async () => {
+      const t = make({ "chat.postMessage": [ok({ channel: "C1", ts: "1786000200.000100" }), ok({ channel: "C1", ts: "1786000380.000100" })] });
       await t.chat.translate(eventsApi("e1", create));
-      expect((await t.chat.translate(eventsApi("e2", message({ ts: "1786000150.000100", thread_ts: "1786000000.000100", text: "<@UBOT> 1: ja" }))))?.replyTo).toBe(create2);
-      expect((await t.chat.translate(eventsApi("e3", message({ ts: "1786000160.000100", thread_ts: "1786000000.000100", text: "<@UBOT> neu Baue Z" }))))?.replyTo).toBe(create2);
-      expect((await t.chat.translate(eventsApi("e4", later)))?.replyTo).toBe(create2);
+      await t.chat.reply(createRef, "Aufgabe angelegt: Baue Y");
+      expect((await t.chat.translate(eventsApi("e2", mentionAnswer)))?.replyTo).toBe(confirmed);
+      expect((await t.chat.translate(eventsApi("e3", message({ ts: "1786000370.000100", thread_ts: "1786000000.000100", text: "<@UBOT> neu Baue Z" }))))?.replyTo).toBe(confirmed);
+      await t.chat.reply("C1:1786000370.000100", "Aufgabe angelegt: Baue Z");
+      expect((await t.chat.translate(eventsApi("e4", later)))?.replyTo).toBe(confirmed);
     });
 
-    it("(h) Verlauf nach einem Neustart: Wurzel als Befehl hat Vorrang; sonst gilt der erste Anlege-Befehl, nicht spätere `@quine …`-Antworten", async () => {
-      const atRoot = make({ "conversations.replies": [ok({ messages: [{ ts: "1786000000.000100", user: "U42", text: "<@UBOT> Baue X" }, { ts: "1786000150.000100", user: "U42", text: "<@UBOT> 1: ja" }] })] });
-      expect((await atRoot.chat.translate(eventsApi("e1", later)))?.replyTo).toBe(root);
-      expect((await atRoot.chat.translate(eventsApi("e2", message({ ts: "1786000500.000100", thread_ts: "1786000000.000100", text: "<@UBOT> neu Baue Z" }))))?.replyTo).toBe(root); // gemerkt, kein zweiter Verlaufsabruf
-      const inThread = make({ "conversations.replies": [ok({ messages: [{ ts: "1786000000.000100", user: "U42", text: "x" }, { ts: "1786000100.000100", user: "U42", text: "<@UBOT> neu Baue Y" }, { ts: "1786000150.000100", user: "U42", text: "<@UBOT> 1: ja" }] })] });
-      expect((await inThread.chat.translate(eventsApi("e1", later)))?.replyTo).toBe(create2);
+    it("(h) erste Anlage scheitert (Rückfrage nach dem Projekt, Konto nicht gebunden), zweite gelingt: Bezug ist die zweite", async () => {
+      const t = make({ "chat.postMessage": [ok({ channel: "C1", ts: "1786000110.000100" }), ok({ channel: "C1", ts: "1786000310.000100" })] });
+      await t.chat.translate(eventsApi("e1", create));
+      await t.chat.reply(createRef, "In welchem Projekt? Schreib: @quine <Projekt>: <Text>");
+      expect((await t.chat.translate(eventsApi("e2", message({ ts: "1786000300.000100", thread_ts: "1786000000.000100", text: "<@UBOT> Web: Baue Y" }))))?.replyTo).toBe(root);
+      await t.chat.reply("C1:1786000300.000100", "Aufgabe angelegt: Baue Y");
+      expect((await t.chat.translate(eventsApi("e3", later)))?.replyTo).toBe("C1:1786000310.000100");
     });
 
-    it("(i) Verlauf nicht lesbar: Bezug ist die Wurzel, und ein Anlege-Befehl wird nicht als Auslöser gemerkt", async () => {
+    it("(i) Verlauf nicht lesbar: Bezug ist die Wurzel", async () => {
       const t = make({ "conversations.replies": [fail("channel_not_found")] });
-      expect((await t.chat.translate(eventsApi("e1", create)))?.replyTo).toBe(root);
-      expect((await t.chat.translate(eventsApi("e2", later)))?.replyTo).toBe(root);
+      expect((await t.chat.translate(eventsApi("e1", answer)))?.replyTo).toBe(root);
     });
   });
 });
