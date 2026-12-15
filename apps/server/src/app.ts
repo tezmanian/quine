@@ -1327,7 +1327,15 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
         if (names.length > 0) runModels.set(r.id, names);
       }
     }
-    return c.json(buildCockpit({ now, timeZone, tasks: views, runs, openQuestions, usage, workers, runModels }));
+    // Prüfaufgaben ohne Änderung (done ohne PR, freigegebener Plan als Prüfung gekennzeichnet) sind nicht „gemergt“
+    const checkOnly = new Set<string>();
+    for (const v of views) {
+      if (v.status !== "done" || v.pullRequest) continue;
+      const plans = await storage.plans.list({ taskId: v.id });
+      const plan = [...plans].reverse().find((p) => p.approval?.decision === "approved") ?? plans.at(-1);
+      if (plan && (await quine.planOutcomes.isCheck(v.id, plan.id).catch(() => false))) checkOnly.add(v.id);
+    }
+    return c.json(buildCockpit({ now, timeZone, tasks: views, runs, openQuestions, usage, workers, runModels, checkOnly }));
   });
   api.patch("/settings", async (c) => {
     const body = await readBody(c, z.unknown());

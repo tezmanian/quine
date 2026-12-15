@@ -51,6 +51,13 @@ describe("Auto-Merge in der Web-UI (Entscheidung 0030)", () => {
     expect(out).toContain("lint");
     expect(out).not.toContain("javascript:");
     expect(safeLink(undefined)).toBeUndefined();
+    expect(out).not.toContain("main-red-rerun-note");
+  });
+
+  it("Banner „main rot“ nennt den Grund, warum der Rerun ausblieb", async () => {
+    const out = await html(MainRedBanner({ alert: { taskId: "t", prNumber: 12, mergeSha: "f".repeat(40), at: "2026-12-10T10:00:00Z", runs: [], rerunNote: "Rerun nicht möglich: 403 Forbidden" } }));
+    expect(out).toContain("main-red-rerun-note");
+    expect(out).toContain("Rerun nicht möglich: 403 Forbidden");
   });
 
   it("Abschnitt „Mergen“ erscheint im Projektformular mit allen drei Einstellungen (Listenfeld mehrzeilig)", () => {

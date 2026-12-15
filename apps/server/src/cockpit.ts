@@ -104,6 +104,8 @@ export interface CockpitInput {
   workers: readonly CockpitWorker[];
   /** Modelle je Lauf-ID (gemeldete bzw. gesetzte), nur für laufende Läufe */
   runModels?: ReadonlyMap<Id, readonly string[]>;
+  /** Aufgaben in `done`, die als Prüfaufgabe ohne Änderung endeten: zählen nicht als gemergt */
+  checkOnly?: ReadonlySet<Id>;
 }
 
 /** Gültige IANA-Zone aus `TZ`, sonst Europe/Berlin */
@@ -179,7 +181,7 @@ export function buildCockpit(input: CockpitInput): CockpitView {
     .sort((a, b) => a.priority - b.priority || a.createdAt.localeCompare(b.createdAt))
     .map((t) => ({ ...ref(t), status: t.status, priority: t.priority, ...(t.waitReason ? { waitReason: t.waitReason } : {}) }));
 
-  const done = tasks.filter((t) => t.status === "done");
+  const done = tasks.filter((t) => t.status === "done" && !input.checkOnly?.has(t.id));
   const merged: MergedItem[] = done
     .filter((t) => at(t) >= mergedSince)
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))

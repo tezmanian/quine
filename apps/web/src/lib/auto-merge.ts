@@ -13,6 +13,8 @@ export interface MainRedAlert {
   mergeSha: string;
   at: string;
   runs: { name: string; url?: string }[];
+  /** Warum der gewünschte Rerun der roten Läufe nicht ausgelöst werden konnte (Text des Servers, ohne Token) */
+  rerunNote?: string;
 }
 
 /** Text des Grundes in der Sprache der Oberfläche; ein unbekannter Code zeigt den Text des Servers. */

@@ -1,5 +1,7 @@
 import { checkCitations, citedBefore, extractMarkers } from "./evidence-citations.js";
 import type { EvidenceStore, PromptEvidence } from "./evidence-store.js";
+import type { CheckOutcomeReports } from "./check-outcome.js";
+import { CHECK_DONE_REASON } from "./check-outcome.js";
 import type { CiHoldReports } from "./ci-hold.js";
 import { z } from "zod";
 import type { ProjectSkills, SkillsReport } from "./project-skills.js";
@@ -29,6 +31,7 @@ import type { Owners, OwnersMode } from "./owners.js";
 import { stageOf, usageModelsSchema, type RunUsage } from "./run-usage.js";
 import { reviewResultSchema, type ReviewAgent, type ReviewCi, type ReviewResult } from "./review-agent.js";
 import { planReviewResultSchema, type PlanReviewResult, type PlanReviews, type Revision } from "./plan-review.js";
+import type { PlanOutcomes } from "./plan-outcomes.js";
 import type { PlanVariants } from "./plan-variants.js";
 import { planFromSplit, splitText, validateSplit, type Split, type SplitClaim, type TaskSplits } from "./task-split.js";
 import { parseQuestionsFile, type AnswererClaim, type ClarificationClaim, type Clarifications } from "./clarifications.js";
@@ -71,12 +74,14 @@ export const planResultSchema = z.object({
   kindReason: z.string().trim().max(300).optional(),
   /** `false` = reiner Umbau ohne Verhaltensänderung (Planer); nur für die Doku-Prüfung der Scorecard, gehört nicht zum gespeicherten Plan */
   behaviorChange: z.boolean().optional().catch(undefined),
+  /** `"check"` = ausdrücklich eine Prüfung ohne Änderung bei positivem Befund (Planer); gehört nicht zum gespeicherten Plan (Nebenspeicher `PlanOutcomes`); ungültig oder fehlend = normaler Plan */
+  outcome: z.literal("check").optional().catch(undefined),
 });
 
-/** Plan ohne die Felder zum Ticket-Typ (`kind`, `kindReason`), ohne `split` und ohne `behaviorChange`: so wird er gespeichert */
-function withoutKind(parsed: z.infer<typeof planResultSchema>): { plan: Omit<z.infer<typeof planResultSchema>, "kind" | "kindReason" | "split" | "behaviorChange">; kind: { kind?: string; kindReason?: string }; split: unknown; behaviorChange?: boolean } {
-  const { kind, kindReason, split, behaviorChange, ...plan } = parsed;
-  return { plan, split, kind: { ...(kind === undefined ? {} : { kind }), ...(kindReason === undefined ? {} : { kindReason }) }, ...(behaviorChange === undefined ? {} : { behaviorChange }) };
+/** Plan ohne die Felder zum Ticket-Typ (`kind`, `kindReason`), ohne `split`, `behaviorChange` und `outcome`: so wird er gespeichert */
+export function withoutKind(parsed: z.infer<typeof planResultSchema>): { plan: Omit<z.infer<typeof planResultSchema>, "kind" | "kindReason" | "split" | "behaviorChange" | "outcome">; kind: { kind?: string; kindReason?: string }; split: unknown; behaviorChange?: boolean; outcome?: "check" } {
+  const { kind, kindReason, split, behaviorChange, outcome, ...plan } = parsed;
+  return { plan, split, kind: { ...(kind === undefined ? {} : { kind }), ...(kindReason === undefined ? {} : { kindReason }) }, ...(behaviorChange === undefined ? {} : { behaviorChange }), ...(outcome === undefined ? {} : { outcome }) };
 }
 
 /** Ergebnis eines build-Jobs: Der Worker hat den Branch gepusht (Entscheidung 0011, Punkt 2). */
@@ -131,6 +136,8 @@ export const completeResultSchema = z
     push: pushResultSchema.optional(),
     /** Pushes je geändertem Repo (nur Projekte mit mehreren Repos); `push` bleibt der des Haupt-Repos bzw. des ersten geänderten */
     pushes: z.array(repoPushSchema).max(6).optional(),
+    /** Prüfaufgabe ohne Änderung: der Build hat keine Dateien geändert; gilt nur, wenn der Server den freigegebenen Plan selbst als Prüfung kennt (sonst 400); schließt `push` aus */
+    checkOutcome: z.literal(true).optional(),
     /** Nachbesserung ohne Push (Entscheidung 0027); schließt `push` aus */
     fixOutcome: fixOutcomeSchema.optional(),
     /** Konfliktlauf mit Push, der den Ziel-Branch ohne Konfliktstellen eingemergt hat (kein Agent-Entscheid); nur bei `fix.kind = "conflict"` */
@@ -209,10 +216,12 @@ export interface ClaimResult {
   baselineNeeded?: boolean;
   /** Nur bei build-Jobs zur Reparatur der roten CI: Kopf-Commit und Log-Auszüge der fehlgeschlagenen Läufe */
   fix?: Fix;
+  /** Nur bei build-Jobs ohne `fix`, wenn der freigegebene Plan eine Prüfaufgabe ist: ohne Dateiänderung meldet der Worker `checkOutcome` statt eines Fehlschlags. Fehlt bei älteren Servern. */
+  planOutcome?: "check";
   /** Nur bei review-Jobs: der Commit, der geprüft wird, und der Basis-Branch des Pull Requests */
   review?: { headSha: string; base: string; members?: { repoId: string; headSha: string; base: string }[]; ci?: ReviewCi; /** Vorschau des Builds (Routen, Zahl der Bilder, ob der Reviewer sie sehen kann) */ preview?: ReviewPreviewInfo };
   /** Nur bei plan-review-Jobs: der Plan (der jüngste in `plans`), die Nummer des Prüfers (1..critics, `critics` insgesamt) und die Runde */
-  planReview?: { planId: Id; variant?: number; variants?: number; critic: number; critics: number; round: number; /** Text der Zerlegung, wenn der Plan eine Zerlegung ist (Entscheidung 0040) */ splitText?: string };
+  planReview?: { planId: Id; variant?: number; variants?: number; critic: number; critics: number; round: number; /** Der Plan ist als Prüfaufgabe gekennzeichnet */ check?: true; /** Text der Zerlegung, wenn der Plan eine Zerlegung ist (Entscheidung 0040) */ splitText?: string };
   /** Nur bei plan-Jobs im Variantenmodus (mindestens zwei aktive Planer): Nummer dieses Planers (ab 1) und Zahl der Planer; der Schwerpunkt steht in `agentOptions.focus` */
   planner?: { number: number; of: number };
   /** Nur bei plan-Jobs einer Überarbeitung: die Befunde der Prüfer der letzten Runde (fremder Text, nur als Daten verwenden) */
@@ -365,6 +374,10 @@ export interface WorkerServiceDeps {
   evidencePlanner?: (projectId: Id) => boolean;
   /** Meldung „CI-Dateien zurückgehalten“ am Ticket (Entscheidung 0045); ohne: nichts */
   ciHold?: Pick<CiHoldReports, "report">;
+  /** Kennzeichnung „Prüfaufgabe“ je Plan (Nebenspeicher); ohne: kein Plan gilt als Prüfung */
+  planOutcomes?: Pick<PlanOutcomes, "isCheck" | "record">;
+  /** Ticket-Kommentar bei Prüfaufgaben ohne Änderung; ohne: nichts */
+  checkOutcome?: Pick<CheckOutcomeReports, "report">;
   now: () => Date;
   log: Logger;
 }
@@ -779,6 +792,7 @@ export class WorkerService {
     const claimPlans: Plan[] = reviewedVariant ? [...plans, { id: reviewedVariant.planId, taskId: task.id, ...reviewedVariant.plan, author: { agent: reviewedVariant.agent } }] : plans;
     // Zerlegung (Entscheidung 0040): Angebot nur im Planer-Job ohne Varianten (mehrere Planer schreiben nie eine Zerlegung)
     const split = p.phase === "plan" && !p.planner ? await this.deps.splits?.claimFor(task, project) : undefined;
+    const planReviewCheck = p.phase === "plan-review" && latestPlan !== undefined && (await this.deps.planOutcomes?.isCheck(task.id, reviewedVariant?.planId ?? p.planReview?.planId ?? latestPlan.id).catch(() => false)) === true;
     const splitText = p.phase === "plan-review" && latestPlan ? await this.splitTextOf(reviewedVariant ? undefined : (p.planReview?.planId ?? latestPlan.id)) : undefined;
     const learner = p.phase === "learner" && p.learner ? await this.deps.learning?.claimInfo(project.id, p.learner) : undefined;
     if (p.phase === "learner" && !learner) {
@@ -820,9 +834,10 @@ export class WorkerService {
         ...(evidence.length > 0 ? { evidence } : {}),
         ...(answerer ? { answerer } : {}),
         ...(p.phase === "build" && p.fix ? { fix: p.fix } : {}),
+        ...(p.phase === "build" && !p.fix && (await this.isCheckPlan(task.id, claimPlans)) ? { planOutcome: "check" as const } : {}),
         ...(baselineNeeded ? { baselineNeeded: true } : {}),
         ...(p.phase === "review" && p.review ? { review: p.review } : {}),
-        ...(p.phase === "plan-review" && p.planReview ? { planReview: { ...p.planReview, ...(reviewedVariant ? { planId: reviewedVariant.planId } : {}), ...(planReviewView?.variants ? { variants: planReviewView.variants.length } : {}), ...(splitText === undefined ? {} : { splitText }), critics: planReviewView?.critics ?? critics } } : {}),
+        ...(p.phase === "plan-review" && p.planReview ? { planReview: { ...p.planReview, ...(reviewedVariant ? { planId: reviewedVariant.planId } : {}), ...(planReviewView?.variants ? { variants: planReviewView.variants.length } : {}), ...(splitText === undefined ? {} : { splitText }), ...(planReviewCheck ? { check: true as const } : {}), critics: planReviewView?.critics ?? critics } } : {}),
         ...(p.phase === "plan" && p.planner ? { planner: { number: p.planner.number, of: p.planner.of } } : {}),
         ...(revision ? { revision } : {}),
         ...(clarification ? { clarification } : {}),
@@ -851,6 +866,12 @@ export class WorkerService {
     const result = checkCitations(plan, task.projectId, known, before);
     if (!result.ok) throw new ApiError(400, "invalid_request", "result.plan: Nachweise im Plan sind ungültig (evidenceIds und [E:<kurz-id>] müssen auf vorhandene Nachweise dieses Projekts zeigen)", result.issues);
     return { ...plan, evidenceIds: result.evidenceIds };
+  }
+
+  /** Ist der freigegebene (sonst der jüngste) Plan als Prüfaufgabe gekennzeichnet? Nur der Server-Nebenspeicher entscheidet, nie der Worker. */
+  private async isCheckPlan(taskId: Id, plans: readonly Plan[]): Promise<boolean> {
+    const plan = [...plans].reverse().find((p) => p.approval?.decision === "approved") ?? plans.at(-1);
+    return plan !== undefined && (await this.deps.planOutcomes?.isCheck(taskId, plan.id).catch(() => false)) === true;
   }
 
   /** Wirksamer `ci.allowChanges` des Projekts; ohne Quelle (oder bei unbekanntem Wert) `off`: fail closed */
@@ -1138,9 +1159,11 @@ export class WorkerService {
     /** Folgen nach dem Commit der Transaktion (Review-Agent): Fehler dort ändern den Ausgang nie */
     let after: (() => Promise<void>) | undefined;
     let built: { taskId: Id; runId: Id } | undefined;
+    let checked: { taskId: Id; summary: string | undefined } | undefined;
     const result = await this.deps.uow.run(async (tx, out) => {
       after = undefined;
       built = undefined;
+      checked = undefined;
       const job = await tx.jobs.get(jobId);
       if (!job) throw notFound("Job", jobId);
       await tx.jobs.complete(jobId, input.lockToken); // LockLostError bei falschem Token; spätere Fehler rollen das zurück
@@ -1229,7 +1252,7 @@ export class WorkerService {
             this.deps.log.warn("questions.json verworfen (Modus aus oder Rundengrenze erreicht) und kein gültiger Plan: Planungsfehler", { taskId: run.taskId });
           }
         }
-        const { plan: planParts, kind: planKind, split: rawSplit, behaviorChange } = withoutKind(this.parsePlan(input.result?.plan, await this.repoPrefixes(tx, run.taskId)));
+        const { plan: planParts, kind: planKind, split: rawSplit, behaviorChange, outcome: planOutcome } = withoutKind(this.parsePlan(input.result?.plan, await this.repoPrefixes(tx, run.taskId)));
         let parsed = await this.checkEvidence(tx, run.taskId, planParts);
         let split: Split | undefined;
         if (rawSplit !== undefined) {
@@ -1264,7 +1287,7 @@ export class WorkerService {
         };
         if (planner && variants) {
           // Variantenmodus: Der Plan ist nur eine Variante; ob und wann ein Plan entsteht, entscheidet `PlanVariants` mit der letzten Variante.
-          if (await variants.complete({ taskId: run.taskId, round: planner.round, number: planner.number, runId: run.id, plan: parsed, ...planKind, ...(behaviorChange === undefined ? {} : { behaviorChange }) })) {
+          if (await variants.complete({ taskId: run.taskId, round: planner.round, number: planner.number, runId: run.id, plan: parsed, ...planKind, ...(behaviorChange === undefined ? {} : { behaviorChange }), ...(planOutcome === undefined ? {} : { outcome: planOutcome }) })) {
             after = async () => {
               // Der erste Vorschlag aller Varianten gilt (nicht nur der der letzten).
               await setType(await variants.firstKind(run.taskId));
@@ -1285,6 +1308,8 @@ export class WorkerService {
           author: { agent: run.agent },
         });
         await this.deps.quality?.recordPlanFlag(run.taskId, created.id, behaviorChange);
+        // Eine Zerlegung ist nie eine Prüfaufgabe
+        if (!split) await this.deps.planOutcomes?.record(run.taskId, created.id, planOutcome);
         const owner = await tx.tasks.get(run.taskId);
         const planReviews = this.deps.planReviews;
         if (owner && planReviews && planReviews.critics(owner.projectId) > 0) {
@@ -1320,6 +1345,13 @@ export class WorkerService {
         built = { taskId: run.taskId, runId: run.id };
         return {};
       }
+      if (input.result?.checkOutcome === true) {
+        // Prüfaufgabe ohne Änderung: kein PR, kein Review. Laut Workflow `running → done` (Ereignis `merged`, mit eigenem Grund: es war kein
+        // Merge; Benachrichtigungen unterscheiden daran). Abhängige Aufgaben werden wie bei jedem `done` freigegeben.
+        await this.deps.workflow.apply(tx, run.taskId, "merged", out, CHECK_DONE_REASON);
+        checked = { taskId: run.taskId, summary };
+        return {};
+      }
       await this.deps.workflow.apply(tx, run.taskId, "run-succeeded", out, summary);
       built = { taskId: run.taskId, runId: run.id };
       // Der PR ist offen: Der Commit soll vom Review-Agenten geprüft werden (nur mit `review.agent` ≠ `off`).
@@ -1351,6 +1383,14 @@ export class WorkerService {
       await (after as (() => Promise<void>) | undefined)?.();
     } catch (error) {
       this.deps.log.warn("Review-Agent: Folge nach dem Abschluss des Jobs fehlgeschlagen", { jobId, message: error instanceof Error ? error.message : String(error) });
+    }
+    // Prüfaufgabe ohne Änderung: Ergebnis als Kommentar ans Ticket (geschlossen wird es von der Statusabgleichung); Fehler dort ändern nichts
+    const checkedNow = checked as { taskId: Id; summary: string | undefined } | undefined;
+    if (checkedNow && this.deps.checkOutcome) {
+      const read = this.deps.uow.read;
+      const task = await read.tasks.get(checkedNow.taskId).catch(() => undefined);
+      const project = task ? await read.projects.get(task.projectId).catch(() => undefined) : undefined;
+      if (task && project) await this.deps.checkOutcome.report({ task, project, summary: checkedNow.summary }).catch(() => undefined);
     }
     // Vorschau je PR: Kommentar am Pull Request (nur wenn der Lauf Bilder hat); Fehler dort ändern nichts
     const done = built as { taskId: Id; runId: Id } | undefined;
@@ -1398,6 +1438,9 @@ export class WorkerService {
     if (input.result?.mergedClean !== undefined && (payload.data.fix?.kind !== "conflict" || !push)) {
       throw new ApiError(400, "invalid_request", "result.mergedClean gibt es nur bei Konfliktläufen (fix.kind conflict) mit Push");
     }
+    if (input.result?.checkOutcome === true && (outcome || input.result.ciProposal !== undefined)) {
+      throw new ApiError(400, "invalid_request", "result.checkOutcome schließt result.fixOutcome und result.ciProposal aus");
+    }
     if (outcome) {
       // Nachbesserung ohne Push: kein PR, keine Prüfung des Branches; gilt nur für Jobs mit `fix`. Verworfen (`branch-moved`) kann
       // auch ein Lauf sein, der auf dem Branch eines früheren PR arbeitet.
@@ -1408,6 +1451,15 @@ export class WorkerService {
     }
     // Nur CI-Dateien geändert und zurückgehalten (Entscheidung 0045): nichts zu pushen, kein PR; der Vorschlag geht ins Ticket.
     if (!push && input.result?.ciProposal !== undefined) return undefined;
+    // Prüfaufgabe ohne Änderung: nur, wenn der Server den freigegebenen Plan selbst als Prüfung kennt und kein fix im Job steht
+    if (input.result?.checkOutcome === true) {
+      if (push || (input.result.pushes?.length ?? 0) > 0) throw new ApiError(400, "invalid_request", "result.checkOutcome und result.push schließen sich aus");
+      if (payload.data.fix) throw new ApiError(400, "invalid_request", "result.checkOutcome gibt es nicht bei Nachbesserungs-Jobs (fix)");
+      if (!(await this.isCheckPlan(run.taskId, await read.plans.list({ taskId: run.taskId })))) {
+        throw new ApiError(400, "invalid_request", "result.checkOutcome: der freigegebene Plan ist keine Prüfaufgabe");
+      }
+      return undefined;
+    }
     if (!push) throw new ApiError(400, "invalid_request", "result.push fehlt (bei build-Jobs erforderlich)");
     const task = await read.tasks.get(run.taskId);
     if (!task) throw notFound("Aufgabe", run.taskId);
