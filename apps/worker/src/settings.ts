@@ -181,6 +181,34 @@ export function parseSkills(values: Record<string, unknown>): SkillSettings {
   return { planner: parseSkillRule(values["skills.planner"]), "plan-critic": parseSkillRule(values["skills.plan-critic"]), implementer: parseSkillRule(values["skills.implementer"]), reviewer: parseSkillRule(values["skills.reviewer"]) };
 }
 
+/** Höchstzahl der Namen in `skills.<rolle>.invoke` (Server: `MAX_SKILL_INVOKE`) */
+export const MAX_SKILL_INVOKE = 10;
+/** Ausdrücklich aufzurufende Skills je Rolle (`skills.<rolle>.invoke`): Namen in der Reihenfolge der Einstellung */
+export interface SkillInvokeSettings {
+  planner: string[];
+  "plan-critic": string[];
+  implementer: string[];
+  reviewer: string[];
+}
+export const DEFAULT_SKILL_INVOKE: SkillInvokeSettings = { planner: [], "plan-critic": [], implementer: [], reviewer: [] };
+
+/**
+ * `skills.<rolle>.invoke` lesen: Komma-Liste gültiger Skill-Namen (getrimmt, Reihenfolge bleibt, ohne Duplikate). Nicht gesetzt
+ * oder leer = keine. Alles Ungültige (kein Text, zu lang, ungültiger Name, `all`/`none`/Präfix, zu viele Namen) ergibt eine leere
+ * Liste (fail closed: nie ein Name im Prompt, den der Worker nicht versteht; der Server prüft schon).
+ */
+export function parseSkillInvoke(raw: unknown): string[] {
+  if (typeof raw !== "string" || raw.length > MAX_SKILLS_LENGTH) return [];
+  const parts = raw.split(",").map((p) => p.trim()).filter((p) => p !== "");
+  if (parts.some((p) => p === "all" || p === "none" || !SKILL_NAME.test(p))) return [];
+  const unique = [...new Set(parts)];
+  return unique.length > MAX_SKILL_INVOKE ? [] : unique;
+}
+
+export function parseSkillInvokeSettings(values: Record<string, unknown>): SkillInvokeSettings {
+  return { planner: parseSkillInvoke(values["skills.planner.invoke"]), "plan-critic": parseSkillInvoke(values["skills.plan-critic.invoke"]), implementer: parseSkillInvoke(values["skills.implementer.invoke"]), reviewer: parseSkillInvoke(values["skills.reviewer.invoke"]) };
+}
+
 /** Standard von `skills.paths` (Server: `DEFAULT_SKILL_PATHS`) */
 export const DEFAULT_SKILL_PATHS: readonly string[] = [".claude/skills", ".agents/skills"];
 export const MAX_SKILL_PATHS = 5;
@@ -227,6 +255,8 @@ export interface SettingsReader {
   prompts(projectId: string): PromptSettings;
   /** `skills.*` für ein Projekt (ohne Wert: `all`) */
   skills(projectId: string): SkillSettings;
+  /** `skills.<rolle>.invoke` für ein Projekt (ohne Wert: keine) */
+  skillInvoke?(projectId: string): SkillInvokeSettings;
   /** `skills.paths` für ein Projekt (ohne Wert: `.claude/skills`, `.agents/skills`) */
   skillPaths?(projectId: string): string[];
   /** `artifacts.paths` für ein Projekt (ohne Wert: keine Muster; ein ungültiger Wert ergibt keine Muster und `error`) */
@@ -261,6 +291,7 @@ interface UiValues {
   reviewTests: Record<string, ReviewTestSettings>;
   prompts: Record<string, PromptSettings>;
   skills: Record<string, SkillSettings>;
+  skillInvoke: Record<string, SkillInvokeSettings>;
   skillPaths: Record<string, string[]>;
   artifactGlobs: Record<string, { globs: string[]; error?: string }>;
   preview: Record<string, PreviewSettings>;
@@ -270,7 +301,7 @@ interface UiValues {
 const isInt = (v: unknown, min: number, max = Number.MAX_SAFE_INTEGER): v is number => typeof v === "number" && Number.isInteger(v) && v >= min && v <= max;
 
 export class WorkerSettings implements SettingsReader {
-  private ui: UiValues = { concurrency: null, timeoutMs: null, snapshotIntervalMs: null, projects: {}, patternModes: {}, checks: {}, setup: {}, reviewTests: {}, prompts: {}, skills: {}, skillPaths: {}, artifactGlobs: {}, preview: {}, quality: {} };
+  private ui: UiValues = { concurrency: null, timeoutMs: null, snapshotIntervalMs: null, projects: {}, patternModes: {}, checks: {}, setup: {}, reviewTests: {}, prompts: {}, skills: {}, skillInvoke: {}, skillPaths: {}, artifactGlobs: {}, preview: {}, quality: {} };
   private timer: NodeJS.Timeout | undefined;
   private inflight: Promise<void> | undefined;
   private failing = false;
@@ -376,6 +407,11 @@ export class WorkerSettings implements SettingsReader {
     return this.ui.quality[projectId] ?? DEFAULT_QUALITY;
   }
 
+  /** `skills.<rolle>.invoke` des Projekts: Projektwerte, sonst keine */
+  skillInvoke(projectId: string): SkillInvokeSettings {
+    return this.ui.skillInvoke[projectId] ?? DEFAULT_SKILL_INVOKE;
+  }
+
   /** `skills.*` des Projekts: Projektwerte, sonst `all` */
   skills(projectId: string): SkillSettings {
     return this.ui.skills[projectId] ?? DEFAULT_SKILLS;
@@ -479,6 +515,7 @@ export class WorkerSettings implements SettingsReader {
     const reviewTests: Record<string, ReviewTestSettings> = {};
     const prompts: Record<string, PromptSettings> = {};
     const skills: Record<string, SkillSettings> = {};
+    const skillInvoke: Record<string, SkillInvokeSettings> = {};
     const skillPaths: Record<string, string[]> = {};
     const artifactGlobs: Record<string, { globs: string[]; error?: string }> = {};
     const preview: Record<string, PreviewSettings> = {};
@@ -492,6 +529,7 @@ export class WorkerSettings implements SettingsReader {
       if (Object.keys(values).some((k) => k.startsWith("review."))) reviewTests[id] = parseReviewTests(values);
       if (Object.keys(values).some((k) => k.startsWith("prompts."))) prompts[id] = parsePrompts(values);
       if (Object.keys(values).some((k) => k.startsWith("skills."))) skills[id] = parseSkills(values);
+      if (Object.keys(values).some((k) => /^skills\..+\.invoke$/.test(k))) skillInvoke[id] = parseSkillInvokeSettings(values);
       if (values["skills.paths"] !== undefined) skillPaths[id] = parseSkillPaths(values["skills.paths"]);
       if (Object.keys(values).some((k) => k.startsWith("quality."))) quality[id] = parseQuality(values);
       if (values["artifacts.paths"] !== undefined) artifactGlobs[id] = parseArtifactGlobs(values["artifacts.paths"]);
@@ -508,6 +546,7 @@ export class WorkerSettings implements SettingsReader {
       reviewTests,
       prompts,
       skills,
+      skillInvoke,
       skillPaths,
       artifactGlobs,
       preview,
