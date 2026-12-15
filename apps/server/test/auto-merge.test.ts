@@ -456,6 +456,74 @@ describe("Rote CI auf main: einmal neu starten (merge.rerunOnRed)", () => {
     expect(reruns(c.h)).toHaveLength(1);
   });
 
+  describe("Wackler-Liste", () => {
+    const TEST = "e2e/smoke.spec.ts:234 › Worker: Panel in der Seitenleiste";
+    const flakyNames = async (c: { h: Harness; p: { id: string } }) => (await c.h.quine.flaky.list(c.p.id)).map((e) => [e.name, e.count]);
+    const green = (c: { h: Harness }) => void (c.h.scm.commitChecks![MERGE_SHA] = [{ id: "10", name: "tests", status: "completed", conclusion: "success" }]);
+
+    it("rot → Rerun → grün: die Annotations werden vor dem Neustart gelesen, der Test wird gezählt", async () => {
+      const c = await redMain({ "merge.rerunOnRed": true });
+      c.h.scm.annotations = { "9": [{ title: TEST, message: "m", level: "failure" }] };
+      c.h.scm.onCommitRerun = () => {
+        c.h.scm.annotations = {};
+        c.h.scm.commitChecks![MERGE_SHA] = [{ id: "9", name: "tests", status: "queued" }];
+      };
+      await poll(c.h);
+      const order = c.h.scm.calls.map((x) => x["method"]);
+      expect(order.indexOf("getCheckAnnotations")).toBeGreaterThanOrEqual(0);
+      expect(order.indexOf("getCheckAnnotations")).toBeLessThan(order.indexOf("rerunCommitChecks"));
+      expect(await c.h.quine.autoMerge.mergeOf(c.t.id)).toMatchObject({ rerun: { failedNames: ["tests"], failedTests: { tests: [TEST] } } });
+      expect(await flakyNames(c)).toEqual([]);
+      green(c);
+      await poll(c.h);
+      expect(await flakyNames(c)).toEqual([[TEST, 1]]);
+      await poll(c.h);
+      expect(await flakyNames(c)).toEqual([[TEST, 1]]);
+    });
+
+    it("ohne Testnamen in den Annotations: es zählt der Name des Laufs", async () => {
+      const c = await redMain({ "merge.rerunOnRed": true });
+      c.h.scm.annotations = { "9": [{ message: "Process completed with exit code 1", level: "failure" }] };
+      await poll(c.h);
+      green(c);
+      await poll(c.h);
+      expect(await flakyNames(c)).toEqual([["tests", 1]]);
+    });
+
+    it("Rerun wieder rot: nichts gezählt", async () => {
+      const c = await redMain({ "merge.rerunOnRed": true });
+      c.h.scm.annotations = { "9": [{ title: TEST, message: "m", level: "failure" }] };
+      await poll(c.h);
+      c.h.scm.commitChecks![MERGE_SHA] = [{ ...red(10) }];
+      await poll(c.h);
+      expect(await paused(c.h, c.p.id)).toBe(true);
+      expect(await flakyNames(c)).toEqual([]);
+    });
+
+    it("Rerun-Lauf ist erst nach einem Neustart des Servers grün: der gespeicherte Merker genügt", async () => {
+      const c = await redMain({ "merge.rerunOnRed": true });
+      c.h.scm.annotations = { "9": [{ title: TEST, message: "m", level: "failure" }] };
+      await poll(c.h);
+      const file = JSON.parse(readFileSync(join(c.h.dataDir, "auto-merge.json"), "utf8")) as { tasks: Record<string, { merge: { rerun: { failedTests?: unknown } } }> };
+      expect(file.tasks[c.t.id]?.merge.rerun.failedTests).toEqual({ tests: [TEST] });
+      c.h.scm.annotations = {};
+      green(c);
+      await poll(c.h);
+      expect(await flakyNames(c)).toEqual([[TEST, 1]]);
+    });
+
+    it("Plugin ohne getCheckAnnotations: Name des Laufs", async () => {
+      const c = await redMain({ "merge.rerunOnRed": true });
+      const project = await c.h.quine.uow.read.projects.get(c.p.id);
+      delete (c.h.quine.pullRequests["deps"].scm.get(project?.scmPlugin ?? "")?.scm as { getCheckAnnotations?: unknown } | undefined)?.getCheckAnnotations;
+      await poll(c.h);
+      expect(c.h.scm.calls.some((x) => x["method"] === "getCheckAnnotations")).toBe(false);
+      green(c);
+      await poll(c.h);
+      expect(await flakyNames(c)).toEqual([["tests", 1]]);
+    });
+  });
+
   it("alte rote Läufe nach dem Rerun werden nicht als Ergebnis gewertet", async () => {
     const c = await redMain({ "merge.rerunOnRed": true });
     await poll(c.h);
