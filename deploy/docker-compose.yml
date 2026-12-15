@@ -36,6 +36,9 @@ services:
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
       # Bot-Token für das Plugin chat-telegram (Aufgaben aus dem Chat, Entscheidung 0042); leer = Plugin ohne Zugang
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      # Bot-Token und App-Token (Socket Mode) für das Plugin chat-slack (Entscheidung 0042); leer = Plugin ohne Zugang
+      SLACK_BOT_TOKEN: ${SLACK_BOT_TOKEN:-}
+      SLACK_APP_TOKEN: ${SLACK_APP_TOKEN:-}
       # Schlüssel des Tresors für Geheimnisse externer MCP-Server (Entscheidung 0037): 32 Byte als 64 Hex-Zeichen (openssl rand -hex 32); leer = keine Geheimnisse anlegbar
       QUINE_SECRETS_KEY: ${QUINE_SECRETS_KEY:-}
       # Anmeldung mit auth-Plugin (Entscheidung 0017); leer = nicht gesetzt
