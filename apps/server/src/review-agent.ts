@@ -793,6 +793,21 @@ export class ReviewAgent {
     return this.fixRound(undefined, task, project, headSha, open, true);
   }
 
+  /**
+   * Offene Befunde, auf die das Nachziehen von main warten soll (`fix.reviewFirst`): nur solche, die ein Nachbesserungslauf auch
+   * bearbeiten würde. Leer bei `review.mode` ungleich `fix`, bei Befund außerhalb des Plans (`review.changes` = `auto`) und wenn die
+   * Nachbesserungsrunden (`review.fixRounds`) verbraucht sind (Rückfall wie `fixOpenFindings`). Die Obergrenze `fix.maxRuns` zählt
+   * hier nicht als Rückfall: dann wird blockiert und ein Hinweis geschrieben.
+   */
+  async blockingFindings(taskId: Id, projectId: Id): Promise<Finding[]> {
+    const open = await this.openFindings(taskId, projectId, { fix: true });
+    if (open.length === 0) return [];
+    if (this.autoChanges(projectId) && classifyFindings(open) !== "fix") return [];
+    const rounds = ROUNDS_DEF ? this.deps.settings.resolve(ROUNDS_DEF, projectId).value : 1;
+    if (((await this.load()).tasks[taskId]?.fixRounds ?? 0) >= rounds) return [];
+    return open;
+  }
+
   /** Satz für Kommentare bei erreichter Grenze: nennt wichtige Befunde, die kein Lauf bearbeitet hat, und die Läufe je Art; sonst leer (mit führendem Leerzeichen). */
   async unaddressedNote(taskId: Id, projectId: Id): Promise<string> {
     const open = await this.openFindings(taskId, projectId);
