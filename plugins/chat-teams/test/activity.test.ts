@@ -5,6 +5,10 @@ import { TENANT, USER, activity } from "./helpers.js";
 const opts = { tenantId: TENANT };
 
 describe("translateActivity", () => {
+  it("verwirft fremde Kanäle", () => {
+    for (const channelId of ["webchat", "directline", undefined]) expect(translateActivity(activity({ channelId }), { tenantId: TENANT })).toBeUndefined();
+  });
+
   it("Erwähnung im Kanal → @quine, ohne HTML, Absender aus aadObjectId", () => {
     const r = translateActivity(activity(), opts);
     expect(r?.event).toMatchObject({

@@ -6,7 +6,7 @@ const NOW = 1_800_000_000;
 const pair = makePair();
 const other = makePair("k1"); // gleiche kid, anderer Schlüssel
 const keys = new Map([[pair.kid, pair.jwk]]);
-const check = (auth: string | undefined, over: Partial<Parameters<typeof verifyBearer>[1]> = {}) => verifyBearer(auth, { keys, appId: APP_ID, serviceUrl: SERVICE_URL, now: NOW, ...over });
+const check = (auth: string | undefined, over: Partial<Parameters<typeof verifyBearer>[1]> = {}) => verifyBearer(auth, { keys, appId: APP_ID, serviceUrl: SERVICE_URL, now: NOW, channelId: "msteams", ...over });
 
 describe("verifyBearer (fail closed)", () => {
   it("gültiges Token", () => {
@@ -24,6 +24,15 @@ describe("verifyBearer (fail closed)", () => {
     expect(check(signToken(pair, { serviceurl: undefined })).ok).toBe(false);
     expect(check(signToken(pair), { serviceUrl: "https://evil.example/" }).ok).toBe(false);
     expect(check(signToken(pair), { serviceUrl: undefined }).ok).toBe(false);
+  });
+
+  it("lehnt ab: Schlüssel ohne passende Endorsements", () => {
+    for (const e of [null, [], ["webchat"]]) {
+      const p = makePair("k1", e);
+      const r = check(signToken(p), { keys: new Map([[p.kid, p.jwk]]) });
+      expect(r.ok).toBe(false);
+    }
+    expect(check(signToken(pair), { channelId: "webchat" }).ok).toBe(false);
   });
 
   it("lehnt ab: falsche Signatur, unbekannte kid, alg=none, alg=HS256, Müll, leere App-ID", () => {

@@ -5,6 +5,7 @@
 
 export interface TeamsActivity {
   type?: string;
+  channelId?: string;
   id?: string;
   name?: string;
   text?: string;
@@ -33,6 +34,7 @@ export interface InboundEvent {
 }
 
 export const SERVICE = "teams";
+export const TEAMS_CHANNEL = "msteams";
 export const BUTTON_KEY = "quineButton";
 export const BUTTON_IDS = ["approve", "reject"] as const;
 export const MAX_CONVERSATION_ID = 200;
@@ -93,6 +95,7 @@ function buttonOf(value: unknown): "approve" | "reject" | undefined {
 /** Aktivität → Ereignis; `undefined` für alles, was der Server nie sehen soll. */
 export function translateActivity(activity: TeamsActivity, options: TranslateOptions): Translated | undefined {
   if (options.tenantId === "") return undefined;
+  if (activity.channelId !== TEAMS_CHANNEL) return undefined;
   const tenant = activity.conversation?.tenantId ?? activity.channelData?.tenant?.id;
   if (typeof tenant !== "string" || tenant.toLowerCase() !== options.tenantId.toLowerCase()) return undefined;
   const from = activity.from;

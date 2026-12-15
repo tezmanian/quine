@@ -22,6 +22,8 @@ export interface VerifyOptions {
   serviceUrl: string | undefined;
   /** Sekunden seit 1970 */
   now: number;
+  /** Kanal der Aktivität; der Schlüssel muss ihn über `endorsements` bestätigen */
+  channelId: string;
 }
 
 const b64 = (s: string): Buffer => Buffer.from(s, "base64url");
@@ -68,6 +70,8 @@ export function verifyBearer(authorization: string | undefined, options: VerifyO
   } catch {
     return { ok: false, reason: "Schlüssel unbrauchbar" };
   }
+  const endorsements = (jwk as { endorsements?: unknown }).endorsements;
+  if (!Array.isArray(endorsements) || !endorsements.includes(options.channelId)) return { ok: false, reason: "Schlüssel nicht für Kanal bestätigt" };
   const valid = createVerify("RSA-SHA256").update(token.signed).verify(key, token.signature);
   if (!valid) return { ok: false, reason: "Signatur ungültig" };
   if (payload["iss"] !== ISSUER) return { ok: false, reason: "Aussteller falsch" };

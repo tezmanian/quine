@@ -1,5 +1,5 @@
 import type { Logger, Notifier, PluginFactory, TriggerSource } from "@quine/plugin-sdk";
-import { BUTTON_IDS, BUTTON_KEY, SERVICE, parseRef, translateActivity, type InboundEvent, type TeamsActivity } from "./activity.js";
+import { BUTTON_IDS, BUTTON_KEY, SERVICE, TEAMS_CHANNEL, parseRef, translateActivity, type InboundEvent, type TeamsActivity } from "./activity.js";
 import { APP_ID_SECRET, TeamsClient, isAllowedServiceUrl } from "./client.js";
 import { createKeyProvider, tokenKid, verifyBearer, type KeyProvider } from "./auth.js";
 
@@ -94,10 +94,12 @@ export class TeamsChat implements TriggerSource, Notifier {
    * der Empfänger wirft (der Aufrufer meldet dem Bot Framework dann einen Fehler und die Aktivität kommt erneut).
    */
   async ingest(activity: TeamsActivity, authorization: string | undefined): Promise<IngestResult> {
+    if (activity.channelId !== TEAMS_CHANNEL) return { status: "unauthorized", reason: "Kanal nicht erlaubt" };
+    if (typeof activity.serviceUrl !== "string" || !isAllowedServiceUrl(activity.serviceUrl)) return { status: "unauthorized", reason: "serviceUrl nicht erlaubt" };
     const appId = (await this.deps.appId()) ?? "";
     let verdict;
     try {
-      verdict = verifyBearer(authorization, { keys: await this.keys(tokenKid(authorization)), appId, serviceUrl: activity.serviceUrl, now: this.now() });
+      verdict = verifyBearer(authorization, { keys: await this.keys(tokenKid(authorization)), appId, serviceUrl: activity.serviceUrl, now: this.now(), channelId: activity.channelId });
     } catch (error) {
       this.deps.log.warn(`Teams: Schlüssel nicht abrufbar: ${describe(error)}`);
       return { status: "unauthorized", reason: "Schlüssel nicht abrufbar" };
@@ -106,7 +108,7 @@ export class TeamsChat implements TriggerSource, Notifier {
     if (this.handler === undefined) return { status: "no-handler" };
     const translated = translateActivity(activity, { tenantId: this.settings.tenantId });
     if (translated === undefined) return { status: "ignored" };
-    if (translated.serviceUrl !== undefined && isAllowedServiceUrl(translated.serviceUrl)) this.rememberUrl(translated.conversation, translated.serviceUrl);
+    if (translated.serviceUrl !== undefined) this.rememberUrl(translated.conversation, translated.serviceUrl);
     const { event } = translated;
     if (event.button === undefined) this.remember({ id: event.id, ref: event.ref, ...(event.replyTo === undefined ? {} : { replyTo: event.replyTo }), sender: event.sender, text: event.text, at: event.at ?? new Date().toISOString() });
     await this.handler(event);

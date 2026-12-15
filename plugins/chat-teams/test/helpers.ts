@@ -17,9 +17,9 @@ export interface Pair {
   jwk: JsonWebKey;
 }
 
-export function makePair(kid = "k1"): Pair {
+export function makePair(kid = "k1", endorsements: string[] | null = ["msteams"]): Pair {
   const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-  return { kid, privateKey, jwk: { ...publicKey.export({ format: "jwk" }), kid } as JsonWebKey };
+  return { kid, privateKey, jwk: { ...publicKey.export({ format: "jwk" }), kid, ...(endorsements === null ? {} : { endorsements }) } as JsonWebKey };
 }
 
 const enc = (o: unknown): string => Buffer.from(JSON.stringify(o)).toString("base64url");
@@ -33,6 +33,7 @@ export function signToken(pair: Pair, claims: Record<string, unknown> = {}, head
 
 export const activity = (over: Partial<TeamsActivity> = {}): TeamsActivity => ({
   type: "message",
+  channelId: "msteams",
   id: "1700000000001",
   text: "<at>Quine</at> Baue X",
   timestamp: "2026-12-15T10:00:00.000Z",

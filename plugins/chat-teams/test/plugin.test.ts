@@ -89,6 +89,31 @@ describe("TeamsChat", () => {
     expect(noTenant.handler).not.toHaveBeenCalled();
   });
 
+  it("ingest nimmt nur Kanal msteams mit erlaubter serviceUrl und bestätigtem Schlüssel an", async () => {
+    const { chat, handler, f } = make();
+    chat.onMessage(handler);
+    for (const channelId of ["webchat", "directline", undefined]) {
+      const a = activity({ channelId });
+      expect((await chat.ingest(a, auth())).status).toBe("unauthorized");
+    }
+    expect(f.calls).toHaveLength(0); // keine Schlüsselabfrage im Netz
+    // gültig signierter serviceurl-Claim, aber Host nicht erlaubt
+    const evil = "https://evil.example/";
+    expect((await chat.ingest(activity({ serviceUrl: evil }), auth({ serviceurl: evil }))).status).toBe("unauthorized");
+    expect(handler).not.toHaveBeenCalled();
+    await expect(chat.reply("19:abc@thread.tacv2|1", "x")).rejects.toThrow(/unbekannt/);
+    // Schlüssel ohne Endorsement für msteams
+    for (const endorsements of [null, ["webchat"]]) {
+      const bad = makePair("k1", endorsements);
+      const g = make();
+      g.chat.onMessage(g.handler);
+      const keyed = new TeamsChat({ client: new TeamsClient({ secrets: async () => password(), fetch: g.f.fetch }), log: silentLog(), settings: { tenantId: TENANT, notifyConversationRef: "" }, appId: async () => APP_ID, keys: async () => new Map([[bad.kid, bad.jwk]]), now: () => NOW });
+      keyed.onMessage(g.handler);
+      expect((await keyed.ingest(activity(), signToken(bad))).status).toBe("unauthorized");
+      expect(g.handler).not.toHaveBeenCalled();
+    }
+  });
+
   it("ohne Empfänger: no-handler; Fehler des Empfängers werden weitergereicht", async () => {
     const { chat } = make();
     expect((await chat.ingest(activity(), auth())).status).toBe("no-handler");
