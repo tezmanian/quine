@@ -325,6 +325,25 @@ importers:
         specifier: ^2.1.8
         version: 2.1.9(@types/node@22.20.7)(jsdom@25.0.1)(lightningcss@1.33.0)(msw@3.0.9(@types/node@22.20.7)(typescript@5.9.3))
 
+  plugins/chat-discord:
+    dependencies:
+      '@quine/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
+    devDependencies:
+      '@quine/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@types/node':
+        specifier: ^22.10.0
+        version: 22.20.7
+      typescript:
+        specifier: ^5.6.0
+        version: 5.9.3
+      vitest:
+        specifier: ^2.1.8
+        version: 2.1.9(@types/node@22.20.7)(jsdom@25.0.1)(lightningcss@1.33.0)(msw@3.0.9(@types/node@22.20.7)(typescript@5.9.3))
+
   plugins/chat-telegram:
     dependencies:
       '@quine/plugin-sdk':
