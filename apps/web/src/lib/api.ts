@@ -1,6 +1,7 @@
 import "server-only";
 import type { RunOverrideBody } from "./run-override";
 import { ServerError, serverFetch, serverFetchStream } from "./server-client";
+import type { ChatAccountView, ChatBindCode } from "./chat-accounts";
 import type {
   SkillDetailView,
   SkillFilesView,
@@ -25,6 +26,7 @@ import type {
   AgentsView,
   AuditPageView,
   ChangesView,
+  ChatOrigin,
   ClarificationView,
   CockpitView,
   EvidenceView,
@@ -439,4 +441,19 @@ export async function getPlanEvidence(projectId: string, ids: readonly string[])
     }),
   );
   return Object.fromEntries(entries);
+}
+
+// ---- Chat (Entscheidung 0042, Baustein F)
+export const listChatAccounts = (): Promise<ChatAccountView[]> => serverFetch("/api/chat/accounts");
+/** Die Antwort enthält den Einmalcode genau einmal; nie loggen. */
+export const issueChatBindCode = (service: string): Promise<ChatBindCode> => serverFetch("/api/chat/bind-code", { method: "POST", body: { service } });
+export const unbindChatAccount = (id: string): Promise<void> => serverFetch(`/api/chat/accounts/${enc(id)}`, { method: "DELETE" });
+/** Herkunft aus dem Chat; `undefined` ohne Herkunft oder bei einem Server ohne die Route. */
+export async function getChatOrigin(taskId: string): Promise<ChatOrigin | undefined> {
+  try {
+    return (await serverFetch<{ origin: ChatOrigin | null }>(`/api/tasks/${enc(taskId)}/chat`)).origin ?? undefined;
+  } catch (error) {
+    if (error instanceof ServerError && error.status === 404) return undefined;
+    throw error;
+  }
 }

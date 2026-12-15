@@ -94,6 +94,13 @@ export class ChatService {
 
   constructor(private readonly deps: ChatDeps) {}
 
+  /** Herkunft einer Aufgabe aus dem Chat für die Anzeige: Dienst, Kanal (nur bei Kanälen, nie die Kennung einer Direktnachricht) und `direct`. Nie Nutzer oder Text. */
+  async originOf(taskId: Id): Promise<{ service: string; channel?: string; direct: boolean } | undefined> {
+    const info = await this.deps.store.infoOf(taskId);
+    if (!info) return undefined;
+    return info.direct ? { service: info.service, direct: true } : { service: info.service, channel: info.channel, direct: false };
+  }
+
   // ---- Anmeldung der Dienste -----------------------------------------------------------
 
   /** Meldet die Chat-Plugins an oder ab, je nachdem, ob `chat.enabled` für irgendein Projekt gilt; wiederholt alle 60 Sekunden. */

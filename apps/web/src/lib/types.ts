@@ -1373,3 +1373,11 @@ export interface EvidenceView {
   ref?: Record<string, unknown> & { file?: { name: string; sha256: string; bytes: number } };
   legacySource?: string;
 }
+
+/** Herkunft einer Aufgabe aus dem Chat (`GET /api/tasks/:id/chat`): nur Dienst, Kanal und Direktnachricht, nie Nutzer oder Text */
+export interface ChatOrigin {
+  service: string;
+  /** Fehlt bei Direktnachrichten */
+  channel?: string;
+  direct: boolean;
+}
