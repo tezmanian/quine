@@ -21,6 +21,7 @@ import queue from "./queue.json";
 import repos from "./repos.json";
 import settings from "./settings.json";
 import skills from "./skills.json";
+import split from "./split.json";
 import system from "./system.json";
 import systemPause from "./systemPause.json";
 import task from "./task.json";
@@ -54,6 +55,7 @@ export const AREAS = {
   repos,
   settings,
   skills,
+  split,
   system,
   systemPause,
   task,

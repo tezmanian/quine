@@ -28,13 +28,13 @@ Die Priorität des Eltern-Tickets wird als Label `quine-prio:<n>` weitergegeben 
 
 `findIssueByMarker` nutzt die Such-API von GitHub (`in:body`); neue Issues erscheinen dort mit Verzögerung. Maßgeblich bleibt die Fortschrittsdatei des Servers. Stürzt der Server nach dem Anlegen eines Tickets und vor dem Speichern des Fortschritts ab, und ist das Ticket noch nicht indiziert, entsteht beim Wiederholen ein Duplikat. Das Risiko ist klein und lässt sich nur mit einer Sperre im Tracker ganz ausschließen.
 
-## 6. Noch nicht umgesetzt (Bausteine B und C)
+## 6. Noch nicht umgesetzt (Baustein C)
 
-Anzeige zur Freigabe und Fortschritt in der Web-UI (B); Schließen des Eltern-Tickets, Kosten-Summe, SDK-Vorschlag (C, siehe auch `inbox/2026-12-12-tracker-sdk-erweiterung.md`: dort fehlen noch `findIssueByMarker` und das Feld `marker` von `CreateIssueInput`).
+Baustein B (Anzeige zur Freigabe, Fortschritt auf Aufgabenseite und Board-Karte, „Zerlegt“ abgeleitet aus `split`) ist umgesetzt; der Fortschritt der Teile stammt aus den übernommenen Aufgaben (Abgleich über die Ticketnummer), Teile ohne übernommene Aufgabe zählen als offen. Offen: Schließen des Eltern-Tickets, Kosten-Summe, SDK-Vorschlag (C, siehe auch `inbox/2026-12-12-tracker-sdk-erweiterung.md`: dort fehlen noch `findIssueByMarker` und das Feld `marker` von `CreateIssueInput`).
 
 ### Nachtrag 2026-12-14 (Baustein C)
 
-Erledigt: Schließen des Eltern-Tickets (`planning.split.closeParent`), Kosten-Summe (`usage.splitSummary`) und SDK-Vorschlag (`inbox/2026-12-14-sdk-createissue-subissue-blocker.md`, inklusive `findIssueByMarker` und `marker`). Offen bleibt nur Baustein B (Web-UI).
+Erledigt: Schließen des Eltern-Tickets (`planning.split.closeParent`), Kosten-Summe (`usage.splitSummary`) und SDK-Vorschlag (`inbox/2026-12-14-sdk-createissue-subissue-blocker.md`, inklusive `findIssueByMarker` und `marker`). Baustein B (Web-UI) ist ebenfalls umgesetzt.
 
 Folgen, die ein Mensch bewerten sollte:
 

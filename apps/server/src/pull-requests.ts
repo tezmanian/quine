@@ -12,6 +12,7 @@ import type { ReviewFeedbackIntake } from "./review-feedback.js";
 import type { ServerConfig } from "./config.js";
 import { ApiError } from "./errors.js";
 import { plainName } from "./quine-commands.js";
+import { ciHeldSection, type CiProposalInput } from "./ci-hold.js";
 import { neutralize, withMarker } from "./ticket-comment.js";
 import type { UnitOfWork } from "./unit.js";
 import { linkKey, orderMembers, type GroupEntry, type GroupMember, type PrGroupStore } from "./pr-groups.js";
@@ -111,7 +112,7 @@ export function pullRequestTitle(taskTitle: string): string {
 }
 
 /** Text des Pull Requests (Entscheidung 0011, Punkt 2): Ziel, Plan, geänderte Dateien, Zusammenfassung des Agents, Hinweis. */
-export function pullRequestBody(input: { task: Task; plan: Plan | undefined; files: readonly string[]; summary: string | undefined; warnings?: readonly string[] }): string {
+export function pullRequestBody(input: { task: Task; plan: Plan | undefined; files: readonly string[]; summary: string | undefined; warnings?: readonly string[]; ciProposal?: CiProposalInput }): string {
   const { task, plan, files, summary } = input;
   const warnings = (input.warnings ?? []).map((w) => neutralize(w.replace(/\s+/g, " ").trim()).slice(0, 300)).filter((w) => w !== "").slice(0, 20);
   const parts: string[] = ["## Ziel", "", task.title];
@@ -127,6 +128,8 @@ export function pullRequestBody(input: { task: Task; plan: Plan | undefined; fil
   }
   // Hinweise der Secret-Prüfung des Workers: nur Namen von Mustern und Pfade, nie ein Wert
   if (warnings.length > 0) parts.push("", "## Hinweise zur Secret-Prüfung", "", ...warnings.map((w) => `- ${w}`));
+  // Zurückgehaltene CI-Dateien (Entscheidung 0045): Vorschlag als Diff im Zaun-Block
+  if (input.ciProposal) parts.push("", ciHeldSection(input.ciProposal));
   if (summary !== undefined && summary.trim() !== "") parts.push("", "## Zusammenfassung des Agents", "", summary.trim());
   parts.push("", "---", `Erstellt von Quine, Aufgabe ${task.id}`);
   return parts.join("\n");
@@ -214,6 +217,8 @@ export class PullRequests {
     summary: string | undefined;
     /** Hinweise der Secret-Prüfung (nur Namen und Pfade) */
     warnings?: readonly string[];
+    /** Zurückgehaltene CI-Dateien (Entscheidung 0045): Vorschlag im Text des neuen PR bzw. als Kommentar am vorhandenen */
+    ciProposal?: CiProposalInput;
     /** PR eines weiteren Repos der Gruppe (Baustein B): Repo-URL, SCM-Plugin und Basis dieses Repos statt der des Projekts */
     repo?: { repoId: string; repoUrl: string; scmPlugin: string; base: string };
     /** Der Lauf war eine Nachbesserung auf dem PR-Branch (Entscheidung 0022: rote CI, 0027: Konflikt) */
@@ -229,6 +234,8 @@ export class PullRequests {
       if (input.previous) {
         const existing = await entry.scm.getPullRequest(project.repoUrl, input.previous.number).catch(() => undefined);
         if (existing?.state === "open") {
+          // Zurückgehaltene CI-Dateien (Entscheidung 0045): Der Vorschlag steht in einem eigenen Kommentar am vorhandenen PR
+          if (input.ciProposal) await entry.scm.comment(project.repoUrl, existing.number, withMarker(ciHeldSection(input.ciProposal), "ci-held", task.id)).catch(() => undefined);
           // Die Zusammenfassung schrieb ein Agent, der fremden Text gelesen hat: entschärft und mit Markierung.
           if (input.repair?.kind === "conflict") {
             const text = `Konflikt mit ${neutralize(base).slice(0, 100)} gelöst (Merge-Commit ${push.commit.slice(0, 12)}, Versuch ${input.repair.attempt}).${input.summary ? `\n\n${neutralize(input.summary.trim())}` : ""}`;
@@ -259,7 +266,7 @@ export class PullRequests {
         branch: push.branch,
         base,
         title: pullRequestTitle(task.title),
-        body: pullRequestBody({ task, plan: input.plan, files: input.files, summary: input.summary, warnings: input.warnings ?? [] }),
+        body: pullRequestBody({ task, plan: input.plan, files: input.files, summary: input.summary, warnings: input.warnings ?? [], ...(input.ciProposal ? { ciProposal: input.ciProposal } : {}) }),
       });
       return { number: pr.number, url: pr.url };
     } catch (error) {

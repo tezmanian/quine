@@ -194,6 +194,23 @@ describe("Zerlegung: Freigabe, kein Bau, Teil-Tickets", () => {
     expect(queue.json.waiting.some((w) => w.taskId === task.id)).toBe(false);
   });
 
+  it("Teil-Tickets werden über die exakte externalId zugeordnet, nicht über die Ticketnummer (andere Repos mit gleicher Nummer)", async () => {
+    const h = await setup({ trackerWithExtensions: true });
+    const p = await splitProject(h);
+    const task = await intake(h, p);
+    await planJob(h, splitPlan());
+    const plan = (await h.quine.storage.plans.list({ taskId: task.id }))[0] as Plan;
+    await h.api("POST", `/api/plans/${plan.id}/approve`, {});
+    const base = { ...task, status: "done" as const, dependsOn: [] };
+    await h.quine.storage.tasks.insert({ ...base, id: "fremd-100", title: "Fremd", source: { kind: "tracker", externalId: "other/repo#100", url: "https://example.test/other/repo/issues/100" } });
+    await h.quine.storage.tasks.insert({ ...base, id: "eigen-101", title: "Eigen", source: { kind: "tracker", externalId: "acme/widgets#101", url: "https://example.test/acme/widgets/issues/101" } });
+    const view = await h.getTask(task.id);
+    expect(view.split?.parts[0]?.taskId).toBeUndefined();
+    expect(view.split?.parts[0]?.status).toBeUndefined();
+    expect(view.split?.parts[1]).toMatchObject({ taskId: "eigen-101", status: "done" });
+    expect(view.split?.progress).toMatchObject({ total: 3, done: 1 });
+  });
+
   it("Audit-Log: plan.split und ticket.* mit Akteur system, das Detail nennt die freigebende Person", async () => {
     const h = await setup({ trackerWithExtensions: true });
     const p = await splitProject(h);
@@ -304,5 +321,65 @@ describe("Zerlegung: Freigabe, kein Bau, Teil-Tickets", () => {
     expect(childTask).toBeDefined();
     expect(await h.quine.taskSplits.isChild(childTask?.id ?? "")).toBe(true);
     expect((await h.getTask(childTask?.id ?? "")).splitChild).toEqual({ parent: "acme/widgets#1", index: 1 });
+  });
+
+  it("Sicht: pendingSplit nur beim offenen Zerlegungsplan (Details der Teile), nach Freigabe weg", async () => {
+    const h = await setup({ trackerWithExtensions: true });
+    const p = await splitProject(h);
+    const task = await intake(h, p);
+    await planJob(h, splitPlan());
+    const plan = (await h.quine.storage.plans.list({ taskId: task.id }))[0] as Plan;
+    const open = await h.getTask(task.id);
+    expect(open.split).toBeUndefined();
+    expect(open.pendingSplit).toMatchObject({ planId: plan.id, reason: "Zu groß für einen PR", sharedContext: "Kontext" });
+    expect(open.pendingSplit?.parts).toHaveLength(3);
+    expect(open.pendingSplit?.parts[1]).toMatchObject({ index: 2, title: "web: Anzeige", goal: "Ziel", scope: "Umfang", acceptance: "Tests", dependsOn: [1], files: ["apps/server/src/a.ts"] });
+    // die Aufgabenliste bleibt schlank
+    const list = await h.api<{ id: string; pendingSplit?: unknown }[]>("GET", "/api/tasks");
+    expect(list.json.find((x) => x.id === task.id)?.pendingSplit).toBeUndefined();
+    await h.api("POST", `/api/plans/${plan.id}/approve`, {});
+    expect((await h.getTask(task.id)).pendingSplit).toBeUndefined();
+  });
+
+  it("Sicht: pendingSplit entfällt nach Ablehnung und fehlt bei einem normalen Plan", async () => {
+    const h = await setup({ trackerWithExtensions: true });
+    const p = await splitProject(h);
+    const task = await intake(h, p);
+    await planJob(h, splitPlan());
+    const plan = (await h.quine.storage.plans.list({ taskId: task.id }))[0] as Plan;
+    await h.api("POST", `/api/plans/${plan.id}/reject`, { comment: "nein" });
+    expect((await h.getTask(task.id)).pendingSplit).toBeUndefined();
+    await planJob(h, { summary: "Ein Plan", steps: ["a"], files: ["src/a.ts"], tests: ["t"] });
+    expect((await h.getTask(task.id)).pendingSplit).toBeUndefined();
+  });
+
+  it("Sicht: Fortschritt der Teile über die externalId der übernommenen Aufgaben (done, aktiv, Problem, noch nicht übernommen)", async () => {
+    const h = await setup({ trackerWithExtensions: true });
+    const p = await splitProject(h);
+    const task = await intake(h, p);
+    await planJob(h, splitPlan());
+    const plan = (await h.quine.storage.plans.list({ taskId: task.id }))[0] as Plan;
+    await h.api("POST", `/api/plans/${plan.id}/approve`, {});
+    const before = (await h.getTask(task.id)).split;
+    expect(before?.progress).toEqual({ total: 3, done: 0, active: 0, open: 3, problem: 0 });
+    expect(before?.parts[0]?.status).toBeUndefined();
+    for (const c of children(h).slice(0, 2)) h.tracker.issues.push(issue(Number(c.externalId.split("#")[1]), { externalId: c.externalId, url: c.url, title: c.title, body: c.body, labels: c.labels }));
+    await h.quine.intake.pollOnce();
+    const tasks = await h.quine.storage.tasks.list({ projectId: p.id });
+    const byTicket = (n: string) => tasks.find((t) => t.source.externalId === `acme/widgets#${n}`);
+    const first = byTicket("100");
+    const second = byTicket("101");
+    expect(first && second).toBeTruthy();
+    await h.quine.storage.tasks.update(first?.id ?? "", { status: "done" });
+    await h.quine.storage.tasks.update(second?.id ?? "", { status: "cancelled" });
+    const view = (await h.getTask(task.id)).split;
+    expect(view?.parts.map((x) => x.status)).toEqual(["done", "cancelled", undefined]);
+    expect(view?.parts[0]?.taskId).toBe(first?.id);
+    expect(view?.progress).toEqual({ total: 3, done: 1, active: 0, open: 2, problem: 1 });
+    await h.quine.storage.tasks.update(second?.id ?? "", { status: "running" });
+    expect((await h.getTask(task.id)).split?.progress).toEqual({ total: 3, done: 1, active: 1, open: 1, problem: 0 });
+    // in der Liste ebenfalls (ohne pendingSplit)
+    const list = await h.api<{ id: string; split?: { progress: unknown } }[]>("GET", "/api/tasks");
+    expect(list.json.find((x) => x.id === task.id)?.split?.progress).toEqual({ total: 3, done: 1, active: 1, open: 1, problem: 0 });
   });
 });

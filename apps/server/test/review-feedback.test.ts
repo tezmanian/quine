@@ -403,6 +403,22 @@ async function runFix(h: Harness, taskId: string, commit = NEW) {
   return claim;
 }
 
+describe("/quine-Auftrag ohne Änderung mit zurückgehaltenen CI-Dateien (Entscheidung 0045)", () => {
+  it("complete eines feedback-Jobs mit up-to-date + ciProposal: bleibt in-review, Antwort und Vorschlag als PR-Kommentar, kein neuer PR", async () => {
+    const { h, t, pr } = await ready();
+    setReviews(h, pr, [order("alice", "/quine Bitte die CI-Datei anpassen")]);
+    await poll(h);
+    const claim = await h.claim({ kinds: ["build"] });
+    expect(claim?.fix).toMatchObject({ kind: "feedback" });
+    const proposal = { files: [".github/workflows/ci.yml"], diff: "--- a/x\n+++ b/x\n+run: echo\n", truncated: false };
+    const r = await h.worker(`/jobs/${claim?.job.id}/complete`, { lockToken: claim?.job.lockToken, result: { fixOutcome: { kind: "up-to-date" }, summary: "Nur CI-Datei", ciProposal: proposal } });
+    expect(r.status).toBe(200);
+    expect((await h.getTask(t.id)).status).toBe("in-review");
+    expect(calls(h, "openPullRequest")).toHaveLength(1);
+    expect(comments(h).filter((b) => b.includes("quine:ci-held task="))).toHaveLength(1);
+  });
+});
+
 describe("/quine-Aufträge", () => {
   it("nur Kommentare mit /quine am Anfang lösen aus; ein Auftrag = ein Job kind feedback", async () => {
     const { h, t, pr } = await ready();

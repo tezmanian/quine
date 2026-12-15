@@ -18,6 +18,8 @@ export interface CiFixInfo {
   attempt: number;
   headSha: string;
   failures: { name: string; url?: string; log: string }[];
+  /** Offene wichtige Befunde des Reviews (`fix.reviewFirst`): Zusatzauftrag, vom Server entschärft; fehlt bei älteren Servern */
+  reviewFindings?: string;
 }
 
 /** Merge-Konflikt des PR mit dem Ziel-Branch (Entscheidung 0027, Baustein A): `base` ist der Name des Ziel-Branches. */
@@ -217,6 +219,10 @@ export interface ClaimResponse {
   learning?: { mode: "off" | "suggest" | "use-only" };
   /** Wirksames `owners.mode` des Projekts (Zuständigkeit aus CODEOWNERS); fehlt bei älteren Servern (dann wie `off`: CODEOWNERS wird nicht gelesen und nichts gemeldet) */
   owners?: { mode: "off" | "info" | "route" };
+  /** Wirksames `ci.allowChanges` des Projekts (Entscheidung 0045); fehlt bei älteren Servern (dann wie `off`: CI-Dateien werden zurückgehalten, fail closed) */
+  ci?: { allowChanges: "off" | "on" };
+  /** Der Server nimmt `mergedClean` im Ergebnis an; fehlt bei älteren Servern (dann sendet der Worker das Feld nicht, sie lehnen unbekannte Felder ab) */
+  acceptsMergedClean?: boolean;
   /** Nur bei Jobs der Art `learner` (Entscheidung 0033): Rohdaten zum Verdichten (`analyze`) oder der Vorschlag für den PR (`propose`) */
   learner?: LearnerInfo;
   /** Nur bei Jobs der Art `answerer` (Entscheidung 0034, Baustein B): Fragen der Runde und Verlauf; die Antworten gehören in `answers.json` */
@@ -284,10 +290,14 @@ export interface CompleteResult {
   pushes?: RepoPush[];
   /** Nachbesserung ohne Push; schließt `push` aus */
   fixOutcome?: FixOutcome;
+  /** Konfliktlauf: der Ziel-Branch wurde ohne Konfliktstellen eingemergt (der Agent musste nichts entscheiden); nur bei Push eines Konfliktlaufs, ältere Server lehnen das Feld ab */
+  mergedClean?: boolean;
   /** geänderte Dateien (für den Text des Pull Requests) */
   files?: string[];
   /** Hinweise der Secret-Prüfung (nur Namen von Secrets und Mustern, Pfade; nie ein Wert) für den Text des Pull Requests */
   warnings?: string[];
+  /** Zurückgehaltene CI-Dateien (Entscheidung 0045): Pfade und Diff-Vorschlag (auf Secrets geprüft, auf 20 KB gekürzt); nur bei `ci.allowChanges` = off und eigenen Änderungen an CI-Dateien */
+  ciProposal?: { files: string[]; diff: string; truncated: boolean; note?: string };
   /** Ergebnis eines review-Jobs */
   review?: ReviewReport;
   /** Ergebnis eines plan-review-Jobs */
@@ -373,6 +383,9 @@ export function isTransient(error: unknown): boolean {
  * Die Worker-API des Servers (`/worker/*`). Der Worker hat keinen Datenbankzugang, das ist sein einziger Weg
  * zum Server. Das Token steht nur im Header, nie in URLs, Fehlermeldungen oder Logs.
  */
+/** Fähigkeiten dieses Workers (Header `x-quine-capabilities` beim claim): `ci-hold` = hält Änderungen an CI-Dateien zurück (Entscheidung 0045) */
+export const WORKER_CAPABILITIES = ["ci-hold"] as const;
+
 export class ServerApi {
   private readonly fetchImpl: typeof fetch;
   private readonly timeoutMs: number;
@@ -384,7 +397,8 @@ export class ServerApi {
 
   /** Nächster Job oder `undefined` (204). */
   async claim(kinds: readonly string[], agent: string, workerId?: string, agents?: readonly string[]): Promise<ClaimResult | undefined> {
-    const res = await this.request("POST", "/worker/claim", { kinds, agent, ...(agents === undefined ? {} : { agents }), ...(workerId === undefined ? {} : { workerId }) });
+    // Fähigkeiten als Header (Entscheidung 0045): Ältere Server lehnen unbekannte Felder im Body ab, einen unbekannten Header ignorieren sie.
+    const res = await this.request("POST", "/worker/claim", { kinds, agent, ...(agents === undefined ? {} : { agents }), ...(workerId === undefined ? {} : { workerId }) }, { "x-quine-capabilities": WORKER_CAPABILITIES.join(",") });
     if (res.status === 204) return undefined;
     const date = res.headers.get("date");
     const serverTime = date === null ? undefined : Date.parse(date);

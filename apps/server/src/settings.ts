@@ -940,6 +940,18 @@ export const REGISTRY: readonly SettingDef[] = [
     section: "ci",
     messages: { string: "ci.packageDirs muss ein Text sein", max: "ci.packageDirs darf höchstens 500 Zeichen lang sein" },
   }),
+  choiceSetting({
+    key: "ci.allowChanges",
+    scope: "project",
+    options: ["off", "on"],
+    optionLabels: { off: "Aus", on: "An" },
+    default: "off",
+    label: "Änderungen an CI-Dateien erlauben",
+    description:
+      "Aus (Standard): Quine committet keine Änderungen des Agenten an .github/workflows/**, .gitlab-ci.yml und .gitlab/ci/**. Der Worker stellt die Dateien auf den Stand der Basis zurück und meldet die Änderung als Vorschlag im Pull Request bzw. als Kommentar am Ticket („CI-Dateien zurückgehalten“); der Mensch übernimmt sie. Unverändert aus main kommende CI-Dateien blockieren nichts; bei einem Konflikt in einer CI-Datei gilt main. An: CI-Dateien werden wie anderer Code committet. Worker ohne diese Fähigkeit bekommen bei „Aus“ keine Aufgaben des Projekts. Das Token-Recht „Workflows“ am besten weglassen.",
+    section: "ci",
+    messages: { choice: "ci.allowChanges muss off oder on sein" },
+  }),
   intSetting({
     key: "fix.maxRuns",
     scope: "project",
@@ -948,11 +960,31 @@ export const REGISTRY: readonly SettingDef[] = [
     default: 6,
     label: "Nachbesserungen je Aufgabe",
     description:
-      "Obergrenze aller automatischen Nachbesserungen im Pull Request einer Aufgabe zusammen (Merge-Konflikte; Aufträge per /quine-Kommentar zählen nicht mit: Sie setzen den Zähler zurück und werden von dieser Obergrenze nicht begrenzt). Ist sie erreicht, kommentiert Quine einmal „bitte ansehen“ und die Aufgabe bleibt in der Prüfung. Die Reparatur der roten CI zählt mit, wird aber nur von „Reparaturversuche bei roter CI“ begrenzt. 0 schaltet die automatischen Nachbesserungen außer der CI-Reparatur aus.",
+      "Obergrenze aller automatischen Nachbesserungen im Pull Request einer Aufgabe zusammen (Merge-Konflikte; Aufträge per /quine-Kommentar zählen nicht mit: Sie setzen den Zähler zurück und werden von dieser Obergrenze nicht begrenzt). Ist sie erreicht, kommentiert Quine einmal „bitte ansehen“ und die Aufgabe bleibt in der Prüfung. Die Reparatur der roten CI zählt mit, wird aber nur von „Reparaturversuche bei roter CI“ begrenzt. 0 schaltet die automatischen Nachbesserungen außer der CI-Reparatur aus. Mit „Konfliktläufe ohne Konfliktstellen zählen nicht“ werden saubere Merges erstattet.",
     unit: "count",
     section: "ci",
     zeroMeansOff: true,
     messages: { int: "fix.maxRuns muss eine ganze Zahl sein", min: "fix.maxRuns darf nicht negativ sein (0 = aus)", max: "fix.maxRuns darf höchstens 50 sein" },
+  }),
+  boolSetting({
+    key: "fix.freeCleanMerges",
+    scope: "project",
+    default: false,
+    label: "Konfliktläufe ohne Konfliktstellen zählen nicht",
+    description:
+      "An: Ein Konfliktlauf, der den Ziel-Branch ohne Konfliktstellen in den PR-Branch mergt (der Agent musste nichts entscheiden), zählt nicht gegen „Nachbesserungen je Aufgabe“. Echte Konfliktlösungen zählen weiter. Aus (Standard): jeder Konfliktlauf zählt.",
+    section: "ci",
+    messages: { bool: "fix.freeCleanMerges muss true oder false sein" },
+  }),
+  boolSetting({
+    key: "fix.reviewFirst",
+    scope: "project",
+    default: false,
+    label: "Offene Review-Befunde zuerst nachbessern",
+    description:
+      "An: Steht ein wichtiger Befund des Review-Agenten offen, wird er vor einem Konfliktlauf nachgebessert (danach wird der Konflikt gelöst), und ein CI-Reparaturlauf bekommt ihn als zusätzlichen Auftrag. Ist die Obergrenze erreicht und ein Befund wurde von keinem Lauf bearbeitet, steht das im Kommentar und im Wartegrund. Aus (Standard): Konflikt- und CI-Läufe ignorieren offene Befunde wie bisher.",
+    section: "ci",
+    messages: { bool: "fix.reviewFirst muss true oder false sein" },
   }),
   boolSetting({
     key: "conflicts.autoResolve",

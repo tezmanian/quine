@@ -56,7 +56,42 @@ export interface OwnerArea {
   owners: OwnerRef[];
 }
 
+/** Fortschritt der Teil-Tickets einer Zerlegung (Entscheidung 0040); `problem` (abgebrochen/abgelehnt/fehlgeschlagen) zählt zu `open` */
+export interface SplitProgress {
+  total: number;
+  done: number;
+  active: number;
+  open: number;
+  problem: number;
+}
+
+/** Freigegebene Zerlegung („zerlegt“): Teile mit Status der zugehörigen Aufgabe (fehlt, solange das Teil-Ticket nicht übernommen ist) */
+export interface SplitView {
+  planId: string;
+  approvedBy: string;
+  approvedAt: string;
+  parts: { index: number; title: string; dependsOn: number[]; externalId?: string; url?: string; taskId?: string; status?: string }[];
+  progress: SplitProgress;
+  /** alle Teil-Tickets angelegt, verknüpft und die Liste kommentiert */
+  complete: boolean;
+  error?: string;
+}
+
+/** Zerlegung zur Freigabe (nur Einzelansicht, solange der Plan nicht entschieden ist). Texte sind Fremdtext des Planers: nur als Text anzeigen. */
+export interface PendingSplit {
+  planId: string;
+  reason: string;
+  sharedContext?: string;
+  parts: { index: number; title: string; goal: string; scope: string; acceptance: string; files: string[]; dependsOn: number[]; kind?: string }[];
+}
+
 export type TaskView = Task & {
+  /** „zerlegt“ (Entscheidung 0040): der freigegebene Plan ist eine Zerlegung; fehlt sonst und bei älteren Servern */
+  split?: SplitView;
+  /** Zerlegung zur Freigabe (nur Einzelansicht); fehlt sonst und bei älteren Servern */
+  pendingSplit?: PendingSplit;
+  /** Die Aufgabe ist ein Teil-Ticket einer Zerlegung: Eltern-Ticket (`externalId`) und Nummer */
+  splitChild?: { parent: string; index: number };
   /** Zuständige je betroffenem Bereich (CODEOWNERS); fehlt bei `owners.mode` = off und bei älteren Servern */
   owners?: OwnerArea[];
   /** `ignorable`: Der Blocker ist abgebrochen, abgelehnt oder fehlgeschlagen und darf ignoriert werden (Entscheidung 0028); fehlt bei älteren Servern */

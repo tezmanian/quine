@@ -207,3 +207,34 @@ describe("StaleBranch", () => {
     expect(c.h.scm.calls.filter((x) => x["method"] === "mergePullRequest")).toHaveLength(0);
   });
 });
+
+describe("StaleBranch: sauberer Aktualisierungslauf (fix.freeCleanMerges)", () => {
+  const runCleanUpdate = async (c: Awaited<ReturnType<typeof ready>>, commit: string, clean: boolean) => {
+    c.h.scm.behind![c.pr] = 1;
+    c.h.scm.mainFiles![c.pr] = ["src/a.ts"];
+    await poll(c.h);
+    const claim = await c.h.claim({ kinds: ["build"] });
+    expect(claim?.fix).toMatchObject({ kind: "conflict" });
+    const r = await c.h.worker(`/jobs/${claim?.job.id}/complete`, { lockToken: claim?.job.lockToken, result: { ...pushResult(c.t.id, { push: { branch: `quine/${c.t.id}`, commit } }), ...(clean ? { mergedClean: true } : {}) } });
+    expect(r.status).toBe(200);
+    c.h.scm.behind![c.pr] = 0;
+  };
+
+  it("an: der saubere Lauf wird erstattet, Zähler je Art zählt zurück", async () => {
+    const c = await ready({ "fix.freeCleanMerges": true });
+    await runCleanUpdate(c, SHA2, true);
+    expect(await c.h.quine.ci.taskState(c.t.id)).toMatchObject({ fixRuns: 0, runsByKind: { conflict: 0 } });
+  });
+
+  it("aus (Standard): derselbe Lauf zählt wie bisher", async () => {
+    const c = await ready();
+    await runCleanUpdate(c, SHA2, true);
+    expect(await c.h.quine.ci.taskState(c.t.id)).toMatchObject({ fixRuns: 1, runsByKind: { conflict: 1 } });
+  });
+
+  it("an, aber ohne mergedClean (echte Auflösung): zählt weiter", async () => {
+    const c = await ready({ "fix.freeCleanMerges": true });
+    await runCleanUpdate(c, SHA2, false);
+    expect(await c.h.quine.ci.taskState(c.t.id)).toMatchObject({ fixRuns: 1 });
+  });
+});

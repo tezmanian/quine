@@ -23,6 +23,7 @@ import { canPauseTask } from "@/lib/pause";
 import { TaskSteps } from "@/components/task-steps";
 import { TaskStageGraph } from "@/components/task-stage-graph";
 import { PrGroup } from "@/components/pr-group";
+import { SplitProgressPanel } from "@/components/split-parts";
 import { getT } from "@/i18n/server";
 import { TaskTimeline } from "@/components/task-timeline";
 import { Tabs } from "@/components/tabs";
@@ -96,6 +97,8 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
   const steps = buildSteps({ status: task.status, sourceKind: task.source.kind, runs, plans }, t);
   const stages = buildStageGraph({ taskId: id, status: task.status, sourceKind: task.source.kind, runs, plans, planReview, clarification, pullRequest: task.pullRequest, prGroup: task.prGroup }, t);
   const byId = new Map(allTasks.map((x) => [x.id, x]));
+  // Eltern-Ticket eines Teil-Tickets (Zerlegung): Aufgabe im selben Projekt mit der Ticket-ID des Eltern-Tickets
+  const parentTask = task.splitChild ? allTasks.find((x) => x.projectId === task.projectId && x.source.externalId === task.splitChild?.parent) : undefined;
   const warnings = dependencyWarnings(t, task, byId);
   const timeline = buildTimeline(t, task, runs, plans, reviews, names, (depId) => {
     const dep = byId.get(depId);
@@ -228,7 +231,21 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
           {clarification && <ClarificationPanel taskId={id} view={clarification} status={task.status} />}
           {followUp && <FollowUpCard taskId={id} view={followUp} />}
           <div id={sectionId("plan")} className="scroll-mt-4 space-y-6">
-          {current ? <PlanCard taskId={id} plan={current} previous={previousPlan(plans, plans.length - 1)} review={planReview} number={plans.length} createdAt={times.get(current.id)} status={task.status} sourceKind={task.source.kind} /> : <p className="text-sm text-muted-foreground">{t("task.noPlan")}</p>}
+          {task.splitChild && (
+            <p className="text-sm text-muted-foreground" data-testid="split-child-notice">
+              {t("split.child.notice", { index: task.splitChild.index, parent: task.splitChild.parent })}
+              {parentTask && (
+                <>
+                  {" "}
+                  <Link href={`/tasks/${parentTask.id}`} className="underline" data-testid="split-parent-link">
+                    {t("split.child.open")}
+                  </Link>
+                </>
+              )}
+            </p>
+          )}
+          {task.split && <SplitProgressPanel split={task.split} t={t} />}
+          {current ? <PlanCard taskId={id} plan={current} previous={previousPlan(plans, plans.length - 1)} review={planReview} number={plans.length} createdAt={times.get(current.id)} status={task.status} sourceKind={task.source.kind} pendingSplit={task.pendingSplit} /> : <p className="text-sm text-muted-foreground">{t("task.noPlan")}</p>}
           <TaskOwners areas={task.owners} />
           {older.length > 0 && (
             <section className="space-y-2" aria-label={t("task.olderPlans")}>
