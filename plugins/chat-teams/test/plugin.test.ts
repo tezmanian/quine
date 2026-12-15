@@ -162,4 +162,12 @@ describe("TeamsChat", () => {
     expect(call?.url).toContain("/v3/conversations/");
     expect(JSON.parse(String(call?.init?.body)).text).toBe("Titel\nText\nhttps://x.example");
   });
+
+  it("notify mit Kanal-ID ohne Thread-Anhang sendet, wenn die Aktivität einen Anhang trug", async () => {
+    const b = make({ tenantId: TENANT, notifyConversationRef: "19:abc@thread.tacv2" });
+    b.chat.onMessage(b.handler);
+    await b.chat.ingest(activity(), auth());
+    await b.chat.notify({ title: "Titel", body: "Text", level: "info" });
+    expect(b.f.calls.at(-1)?.url).toContain("/v3/conversations/");
+  });
 });

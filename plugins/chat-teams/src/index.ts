@@ -137,8 +137,12 @@ export class TeamsChat implements TriggerSource, Notifier {
   }
 
   private rememberUrl(conversation: string, serviceUrl: string): void {
-    this.serviceUrls.delete(conversation);
-    this.serviceUrls.set(conversation, serviceUrl);
+    // Kanal-Beiträge tragen ";messageid=…": die URL zusätzlich unter der Kanal-ID ohne Anhang merken (Ziel für neue Nachrichten).
+    const base = conversation.split(";")[0] ?? conversation;
+    for (const key of base === conversation ? [conversation] : [conversation, base]) {
+      this.serviceUrls.delete(key);
+      this.serviceUrls.set(key, serviceUrl);
+    }
     while (this.serviceUrls.size > MAX_SERVICE_URLS) this.serviceUrls.delete(this.serviceUrls.keys().next().value as string);
   }
 
