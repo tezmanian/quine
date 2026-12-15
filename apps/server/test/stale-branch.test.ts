@@ -248,6 +248,7 @@ describe("StaleBranch: fix.reviewFirst (erst Befunde, dann main)", () => {
   const withOpen = async (over: Record<string, unknown> = {}) => {
     const c = await ready({ "fix.reviewFirst": true, ...over });
     await c.h.quine.reviewAgent.complete({ runId: "r1", taskId: c.t.id, commit: SHA1, result: { findings: [finding] } });
+    await set(c.h, c.p.id, { "review.agent": "fix" });
     return c;
   };
   const evaluate = async (c: Awaited<ReturnType<typeof ready>>, mergeable?: boolean, repoId?: string) => {
@@ -314,5 +315,48 @@ describe("StaleBranch: fix.reviewFirst (erst Befunde, dann main)", () => {
     const r = await evaluate(c);
     expect(r).toMatchObject({ kind: "review-first" });
     expect((r as { note: string }).note).toContain("keinem Lauf bearbeitet");
+  });
+
+  it("an, offener /quine-Auftrag ohne pendingFix: kein Lauf, nach Erledigung Lauf", async () => {
+    const c = await ready({ "fix.reviewFirst": true });
+    stale(c);
+    await c.h.quine.reviewFeedback.importState({ [c.t.id]: { handled: {}, pending: [{ id: "issue:1", author: "anna", text: "bitte ändern", createdAt: "2026-12-12T22:00:00Z" }] } });
+    expect(await c.h.quine.reviewFeedback.pendingOrders(c.t.id)).toBe(1);
+    expect(await evaluate(c)).toMatchObject({ kind: "review-first", note: "" });
+    expect((await c.h.quine.ci.taskState(c.t.id))?.fixRuns ?? 0).toBe(0);
+    c.h.quine.staleBranch.setOrders({ pendingOrders: async () => 0 });
+    expect(await evaluate(c)).toMatchObject({ kind: "updating" });
+  });
+
+  it("aus: offener /quine-Auftrag hält das Nachziehen nicht auf", async () => {
+    const c = await ready();
+    stale(c);
+    await c.h.quine.reviewFeedback.importState({ [c.t.id]: { handled: {}, pending: [{ id: "issue:1", author: "anna", text: "x", createdAt: "2026-12-12T22:00:00Z" }] } });
+    expect(await evaluate(c)).toMatchObject({ kind: "updating" });
+  });
+
+  it("an, Befund offen, aber review.agent = advise: kein dauerhaftes Blockieren", async () => {
+    const c = await withOpen();
+    await set(c.h, c.p.id, { "review.agent": "advise" });
+    stale(c);
+    expect(await evaluate(c)).toMatchObject({ kind: "updating" });
+  });
+
+  it("an, review.changes = auto: Befund außerhalb des Plans ⇒ Lauf, im Plan ⇒ Warten", async () => {
+    const beyond = await withOpen({ "review.changes": "auto" });
+    await beyond.h.quine.reviewAgent.complete({ runId: "r2", taskId: beyond.t.id, commit: SHA1, result: { findings: [{ ...finding, scope: "beyond" as const }] } });
+    stale(beyond);
+    expect(await evaluate(beyond)).toMatchObject({ kind: "updating" });
+    const plan = await withOpen({ "review.changes": "auto" });
+    stale(plan);
+    expect(await evaluate(plan)).toMatchObject({ kind: "review-first" });
+  });
+
+  it("an, Nachbesserungsrunden verbraucht: Rückfall, Lauf wie bei Konflikten", async () => {
+    const c = await withOpen();
+    stale(c);
+    expect(await evaluate(c)).toMatchObject({ kind: "review-first" });
+    await set(c.h, c.p.id, { "review.fixRounds": 0 });
+    expect(await evaluate(c)).toMatchObject({ kind: "updating" });
   });
 });

@@ -268,6 +268,8 @@ export interface Quine {
   staleBranch: StaleBranch;
   /** Review-Agent (Entscheidung 0022, Baustein C): Zustand in `<dataDir>/review-agent.json` */
   reviewAgent: ReviewAgent;
+  /** Review-Rückmeldungen und /quine-Aufträge: Zustand in `<dataDir>/reviews.json` */
+  reviewFeedback: ReviewFeedbackIntake;
   /** Offene Review-Befunde als Folge-Ticket: Zustand in `<dataDir>/review-follow-ups.json` */
   reviewFollowUps: ReviewFollowUps;
   /** Kosten je Lauf (Entscheidung 0035, Baustein A): Zustand in `<dataDir>/run-usage.json` */
@@ -1035,6 +1037,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   conflicts.setTasks(tasks);
   conflicts.setReview(reviewAgent);
   staleBranch.setReview(reviewAgent);
+  staleBranch.setOrders(review);
   reviewAgent.setTasks(tasks);
   reviewAgent.setFixes(ci);
   ci.setReview(reviewAgent);
@@ -1123,6 +1126,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     artifacts,
     evidence,
     reviewAgent,
+    reviewFeedback: review,
     reviewFollowUps,
     runUsage,
     planReviews,

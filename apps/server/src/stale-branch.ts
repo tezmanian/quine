@@ -6,6 +6,7 @@ import type { CiRepair, ConflictFix } from "./ci-repair.js";
 import { headKey, latestRuns } from "./ci-repair.js";
 import type { PullRequestRef, ScmEntry } from "./pull-requests.js";
 import type { ReviewAgent } from "./review-agent.js";
+import type { ReviewFeedbackIntake } from "./review-feedback.js";
 import { REGISTRY, type BoolSettingDef, type ChoiceSettingDef, type IntSettingDef, type SettingsService } from "./settings.js";
 import { neutralize, withMarker } from "./ticket-comment.js";
 import { shouldUpdate, type UpdateBranchMode } from "./stale.js";
@@ -77,7 +78,7 @@ export type StaleResult =
   | { kind: "no-checks"; headSha: string }
   /** Veraltet und der PR hat Konflikte: `Conflicts` löst sie (kein zweiter Job hier) */
   | { kind: "conflict"; headSha: string; behindBy: number }
-  /** Veraltet, aber `fix.reviewFirst` ist an und ein wichtiger Befund oder eine Nachbesserung ist offen: erst das, dann main (`note`: Hinweis bei erreichter Grenze) */
+  /** Veraltet, aber `fix.reviewFirst` ist an und ein wichtiger Befund (den ein Lauf bearbeiten würde; sonst Rückfall: kein Warten), eine beschlossene Nachbesserung oder ein /quine-Auftrag ist offen: erst das, dann main (`note`: Hinweis bei erreichter Grenze) */
   | { kind: "review-first"; headSha: string; behindBy: number; note: string };
 
 /** Zustand für die Ansicht: Nachziehen läuft, der neue Kopf wartet auf die CI, oder das Nachziehen blieb ohne Push */
@@ -94,7 +95,9 @@ export interface StaleBranchDeps {
 
 export class StaleBranch {
   /** Offene Review-Befunde (`fix.reviewFirst`); ohne: kein Warten auf Befunde */
-  private review: Pick<ReviewAgent, "openFindings" | "unaddressedNote"> | undefined;
+  private review: Pick<ReviewAgent, "blockingFindings" | "unaddressedNote"> | undefined;
+  /** Offene /quine-Aufträge (`fix.reviewFirst`); ohne: kein Warten auf Aufträge */
+  private orders: Pick<ReviewFeedbackIntake, "pendingOrders"> | undefined;
   private state: State | undefined;
   private loading: Promise<State> | undefined;
   private chain: Promise<unknown> = Promise.resolve();
@@ -106,8 +109,12 @@ export class StaleBranch {
   }
 
   /** `ReviewAgent` entsteht nach diesem Objekt (kein Zyklus). */
-  setReview(review: Pick<ReviewAgent, "openFindings" | "unaddressedNote"> | undefined): void {
+  setReview(review: Pick<ReviewAgent, "blockingFindings" | "unaddressedNote"> | undefined): void {
     this.review = review;
+  }
+
+  setOrders(orders: Pick<ReviewFeedbackIntake, "pendingOrders"> | undefined): void {
+    this.orders = orders;
   }
 
   mode(projectId: Id): UpdateBranchMode {
@@ -161,8 +168,9 @@ export class StaleBranch {
       if (own.from === headSha) await this.setPhase(sk, "failed");
       return { kind: "tried", headSha, behindBy };
     }
+    const reviewFirst = this.reviewFirstOn(project.id);
     if (state?.pendingFix !== undefined) {
-      if (this.reviewFirstOn(project.id)) return { kind: "review-first", headSha, behindBy, note: "" };
+      if (reviewFirst) return { kind: "review-first", headSha, behindBy, note: "" };
       return { kind: "busy", headSha, behindBy };
     }
     // Konflikt: `Conflicts` löst ihn (ein Job je Kopf), hier kein zweiter Job
@@ -172,9 +180,10 @@ export class StaleBranch {
     }
     const max = MAX_RUNS_DEF ? this.deps.settings.resolve(MAX_RUNS_DEF, project.id).value : 6;
     const runs = state?.fixRuns ?? 0;
-    // `fix.reviewFirst`: erst die offenen wichtigen Befunde, dann main (`openFindings` ist ohne die Einstellung leer).
-    if (this.review) {
-      const open = await this.review.openFindings(task.id, project.id);
+    // `fix.reviewFirst`: erst offene /quine-Aufträge und wichtige Befunde, dann main
+    if (reviewFirst && this.orders && (await this.orders.pendingOrders(task.id)) > 0) return { kind: "review-first", headSha, behindBy, note: "" };
+    if (reviewFirst && this.review) {
+      const open = await this.review.blockingFindings(task.id, project.id);
       if (open.length > 0) {
         const note = runs >= max ? await this.review.unaddressedNote(task.id, project.id) : "";
         return { kind: "review-first", headSha, behindBy, note };
