@@ -782,16 +782,18 @@ export class JobRun {
   /**
    * Plan-Abgleich vor dem Push (`build.planCheck`): `.quine/plan-check.json` lesen und prüfen. Bei Lücken bekommt der Agent genau einen weiteren
    * Durchgang (neuer Lauf im selben Klon, der Prompt nennt die Punkte selbst); danach wird die Datei erneut geprüft. Rest-Lücken bleiben im
-   * Ergebnis (`planCheck`), der Push folgt in jedem Fall. Kein harter Abbruch, keine Ausnahme nach außen. Gibt das `done` des letzten Laufs zurück.
+   * Ergebnis (`planCheck`), der Push folgt in jedem Fall. Keine Ausnahme nach außen, solange der zweite Durchgang nicht gestartet ist; danach scheitert der Lauf bei Fehler (Wurf, ok=false), kein Push mit halbem Stand. Gibt das `done` des letzten Laufs zurück.
    */
   private async runPlanCheck(ws: Workspace, agentWs: Workspace, first: DoneEvent, items: readonly PlanCheckItem[]): Promise<DoneEvent | undefined> {
     const say = (text: string): void => this.sender.push({ type: "message", text: `Plan-Abgleich: ${text}` });
     let done: DoneEvent | undefined = first;
+    let secondStarted = false;
     try {
       await this.snapshotter?.stop();
       let report = await this.checkPlanList(ws, items);
       if (report.gaps.length > 0) {
         say(`${report.gaps.length} ${report.gaps.length === 1 ? "Lücke" : "Lücken"}, der Agent bekommt einen weiteren Durchgang`);
+        secondStarted = true;
         const second = await this.runAgent(planCheckGapsPrompt(report.gaps, items, this.roleParts), agentWs);
         if (this.cancelReason !== undefined || this.limit) return second ?? done;
         // Scheitert der zweite Durchgang, kann er Dateien halb geändert haben: Der Lauf gilt wie bei enforceChecks als gescheitert (kein Push)
@@ -807,8 +809,14 @@ export class JobRun {
       this.planCheck = { items: report.items, gaps };
       say(gaps.length === 0 ? `vollständig (${report.items.length} Punkte)` : `${gaps.length} offene ${gaps.length === 1 ? "Lücke" : "Lücken"}: ${gaps.slice(0, 5).join("; ")}${gaps.length > 5 ? "; …" : ""}`);
     } catch (error) {
-      // Der Abgleich darf den Lauf nie scheitern lassen
       this.deps.log.warn("Plan-Abgleich fehlgeschlagen", { runId: this.runId, message: firstLine(describeError(error)) });
+      // Nach dem Start des zweiten Durchgangs kann der Workspace halb geändert sein: Fehler weiterreichen (Lauf scheitert, kein Push).
+      // Abbruch und Zeitgrenze bleiben unverändert (done zurückgeben).
+      if (secondStarted && this.cancelReason === undefined && !this.limit) {
+        say("der zweite Durchgang ist abgebrochen; der Lauf gilt als gescheitert, kein Push");
+        throw error;
+      }
+      // Vor dem zweiten Durchgang darf der Abgleich den Lauf nicht scheitern lassen
       say("nicht ausführbar, es wird ohne Abgleich gepusht");
     }
     return done;

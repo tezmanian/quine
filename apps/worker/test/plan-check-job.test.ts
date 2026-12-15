@@ -24,6 +24,8 @@ interface Script {
   pass: (n: number, dir: string, task: AgentTask) => void;
   /** Lauf n meldet `ok: false` */
   fail?: (n: number) => boolean;
+  /** Lauf n wirft nach dem Schreiben eine Exception */
+  throws?: (n: number) => boolean;
 }
 
 /** Fake-Agent: Plan-Lauf schreibt den Plan; jeder Build-Lauf ruft `pass` mit seiner Nummer auf und merkt sich den Prompt */
@@ -41,6 +43,7 @@ function agentOf(script: Script, prompts: string[], order: string[] = []): { scr
       order.push("agent");
       const nr = n++;
       script.pass(nr, cloneOf(ws), task);
+      if (script.throws?.(nr) === true) throw new Error("Agent abgestürzt");
       yield script.fail?.(nr) === true ? { type: "done", ok: false, summary: "Abbruch" } : { type: "done", ok: true, summary: "Umgesetzt" };
     },
   };
@@ -182,6 +185,20 @@ describe("Job: Plan-Abgleich vor dem Push (build.planCheck)", () => {
     expect(prompts.length).toBeGreaterThanOrEqual(2);
     expect(prompts[1]).toContain("PLAN-GAPS");
     expect((s.calls("/fail")[0]?.body as { error: string }).error).toBe("Abbruch");
+    expect(s.calls("/complete").some((c) => (c.body as { result?: Reported }).result?.push !== undefined)).toBe(false);
+    expect(git(s.remote, "branch", "--list", "quine/*").trim()).toBe("");
+  });
+
+  it("an, zweiter Durchgang wirft (ohne enforce): Lauf gescheitert, kein Push, kein Branch", async () => {
+    const prompts: string[] = [];
+    const s = await createStack({ agent: agentOf({ pass: (n, dir) => { writeCode(dir); if (n === 1) write(dir, ".quine/plan-check.json", "{halb"); }, throws: (n) => n === 1 }, prompts) });
+    const p = await s.project({ automation: "autopilot" });
+    expect((await s.api("PATCH", `/api/projects/${p.id}/settings`, { "build.planCheck": "on" })).status).toBe(200);
+    await s.task(p.id, { title: "Bauen" });
+    await s.start();
+    await waitFor(() => s.calls("/fail").length > 0 || undefined, 15_000, "Fehlschlag gemeldet");
+    expect(prompts.length).toBe(2);
+    expect(prompts[1]).toContain("PLAN-GAPS");
     expect(s.calls("/complete").some((c) => (c.body as { result?: Reported }).result?.push !== undefined)).toBe(false);
     expect(git(s.remote, "branch", "--list", "quine/*").trim()).toBe("");
   });
