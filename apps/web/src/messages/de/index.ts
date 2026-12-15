@@ -1,5 +1,6 @@
 import access from "./access.json";
 import agents from "./agents.json";
+import analyzer from "./analyzer.json";
 import audit from "./audit.json";
 import autoMerge from "./autoMerge.json";
 import board from "./board.json";
@@ -34,6 +35,7 @@ import { mergeAreas } from "../../i18n/merge";
 export const AREAS = {
   access,
   agents,
+  analyzer,
   audit,
   autoMerge,
   board,
