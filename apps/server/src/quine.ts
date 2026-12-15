@@ -20,6 +20,10 @@ import { QualityStore } from "./quality-store.js";
 import { BranchNames } from "./branch-names.js";
 import { TicketKinds } from "./ticket-kind.js";
 import { CapabilityCache } from "./tracker-extensions.js";
+import { ChatAccounts } from "./chat-accounts.js";
+import { chatExtensions } from "./chat-extensions.js";
+import { ChatService, type ChatEventsMode } from "./chat.js";
+import { ChatStore } from "./chat-store.js";
 import { StaleBranch } from "./stale-branch.js";
 import { RUN_RETENTION_DELAY_MS, RUN_RETENTION_INTERVAL_MS, RunRetention } from "./run-retention.js";
 import { AUDIT_RETENTION_DELAY_MS, AUDIT_RETENTION_INTERVAL_MS, AuditRetention } from "./audit-retention.js";
@@ -85,7 +89,7 @@ import { isOutsideHours, nextOpen } from "./schedule.js";
 import { Scheduler, type JobKind } from "./scheduler.js";
 import { OIDC_PLUGIN, withOidcSettings } from "./oidc-config.js";
 import { SettingsHistory } from "./settings-history.js";
-import { REGISTRY, SettingsService, skillRefOf, type BoolSettingDef, type ChoiceSettingDef, type IntSettingDef, type SettingDef, type StringSettingDef } from "./settings.js";
+import { REGISTRY, SettingsService, parseChatChannels, skillRefOf, type BoolSettingDef, type ChoiceSettingDef, type IntSettingDef, type SettingDef, type StringSettingDef } from "./settings.js";
 import { TaskService } from "./task-service.js";
 import { TaskArchiveStore } from "./task-archive.js";
 import { TaskPauseStore } from "./task-pause.js";
@@ -198,6 +202,10 @@ export interface Quine {
   notificationStore: NotificationStore;
   /** Benachrichtigungen (Webhook, ntfy, E-Mail) für „braucht dich“, Fehler und Merges */
   notifications: NotificationService;
+  /** Aufgaben aus dem Chat (Entscheidung 0042, Baustein A); `start()` macht `main.ts` */
+  chat: ChatService;
+  /** Chat-Konten ↔ Benutzer (Einmalcode, Bindung) */
+  chatAccounts: ChatAccounts;
   /** Zuständigkeit aus CODEOWNERS (`owners.mode`) */
   owners: Owners;
   /** Zerlegung großer Aufgaben in Teil-Tickets (`planning.split`, Entscheidung 0040) */
@@ -980,6 +988,55 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     trackerProject: (project) => trackerProjectFromRepoUrl(project.repoUrl),
   });
   bus.onAny((event) => void reviewFollowUps.handle(event));
+  // Aufgaben aus dem Chat (Entscheidung 0042, Baustein A): Standard aus (`chat.enabled` je Projekt)
+  const boolOf = (key: string): BoolSettingDef | undefined => REGISTRY.find((e): e is BoolSettingDef => e.key === key && e.type === "bool");
+  const chatEnabledDef = boolOf("chat.enabled");
+  const chatDmDef = boolOf("chat.directMessages");
+  const chatChannelsDef = REGISTRY.find((e): e is StringSettingDef => e.key === "chat.channels" && e.type === "string");
+  const chatEventsDef = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "chat.events" && e.type === "choice");
+  const chatAccounts = new ChatAccounts({ store: storage.auth, access, now, log });
+  const chat = new ChatService({
+    log,
+    now,
+    reportError: (error, source) => reportError(error, source),
+    webPublicUrl: config.webPublicUrl,
+    store: new ChatStore({ dataDir: config.dataDir, log }),
+    accounts: chatAccounts,
+    providers: () => host.list("trigger").flatMap((p) => {
+      const ext = chatExtensions(p.instance);
+      return ext ? [{ service: ext.service, ext }] : [];
+    }),
+    settings: {
+      enabled: (id) => (chatEnabledDef ? settings.resolve(chatEnabledDef, id).value : false),
+      channels: (id) => (chatChannelsDef ? parseChatChannels(settings.resolve(chatChannelsDef, id).value) : []),
+      directMessages: (id) => (chatDmDef ? settings.resolve(chatDmDef, id).value : false),
+      events: (id): ChatEventsMode => {
+        const value = chatEventsDef ? settings.resolve(chatEventsDef, id).value : "all";
+        return value === "off" || value === "needs-you" ? value : "all";
+      },
+    },
+    listProjects: () => storage.projects.list(),
+    getProject: (id) => storage.projects.get(id),
+    getTask: (id) => storage.tasks.get(id),
+    listPlans: (taskId) => storage.plans.list({ taskId }),
+    clarificationView: (task) => clarifications.view(task),
+    uow,
+    tasks,
+    clarifications,
+    audit,
+    tracker: (project) => {
+      if (project.trackerPlugin === undefined) return undefined;
+      const provider = trackers.get(project.trackerPlugin);
+      if (!provider) return undefined;
+      try {
+        return { provider, pluginId: project.trackerPlugin, project: trackerProjectFromRepoUrl(project.repoUrl) };
+      } catch {
+        return undefined;
+      }
+    },
+    cache: trackerCapabilities,
+  });
+  bus.onAny((event) => void chat.handleEvent(event));
   clarifications.bindTicket({ comment: (id, key, body) => intake.postComment(id, key, body), pull: (id) => intake.pullAnswersFor(id) });
   // Bekannte Secrets für die Prüfung des Exports: Secrets der Plugins laut Manifest, Worker-Token, UI-Token, Passwort der Web-UI.
   const known: KnownSecret[] = [];
@@ -1139,6 +1196,8 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     repos,
     notificationStore,
     notifications,
+    chat,
+    chatAccounts,
     owners,
     taskSplits,
     planOutcomes,
@@ -1197,6 +1256,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
       closed = true;
       for (const t of timers) clearInterval(t);
       notifications.close();
+      chat.stop();
       await importer.stop();
       await pullRequests.stop();
       clarifications.stop();

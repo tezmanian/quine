@@ -61,6 +61,7 @@ export interface BoolSettingDef extends BaseDef {
 
 /** Formate von Text-Einstellungen: ein Wert je Zeile, alphabetisch (Spiegel: `apps/web/src/lib/types.ts`, `settings-form.ts`). */
 export type StringFormat =
+  | "chat-channels"
   | "glob-list"
   | "https-url"
   | "liquid-template"
@@ -77,6 +78,7 @@ export type StringFormat =
 
 /** Prüffunktion je Format: Grund der Ablehnung oder `null`. Neues Format = ein Eintrag hier (alphabetisch) und eine Zeile in `StringFormat`. */
 export const FORMAT_VALIDATORS: Record<StringFormat, (value: string) => string | null> = {
+  "chat-channels": validateChatChannels,
   "glob-list": validateArtifactGlobs,
   "https-url": validateHttpsUrl,
   "liquid-template": (value) => validateTemplate(value, SAMPLE_BRANCH_VARS as unknown as Record<string, unknown>),
@@ -217,6 +219,12 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
     description: "Zugang für MCP-Clients (z. B. ein Connector in Claude) unter /mcp, nur mit persönlichem API-Token (Entscheidung 0032). Standard: aus.",
   },
   { id: "scm", title: "Branches", description: "Wie Quine die Branches seiner Pull Requests benennt (Vorlage mit LiquidJS)." },
+  {
+    id: "chat",
+    title: "Chat (Aufgaben aus dem Chat)",
+    description:
+      "Aufgaben geben, Rückfragen beantworten und Pläne freigeben aus einem Chat-Dienst heraus (Entscheidung 0042, Baustein A; erster Dienst: Telegram). Standard: aus. Nur Chat-Konten, die an einen Quine-Benutzer gebunden sind, dürfen etwas auslösen; es gelten die Rechte des Benutzers im Projekt. Kein Merge, kein Push, keine Einstellungen aus dem Chat.",
+  },
   {
     id: "plugins",
     title: "Plugin-Verwaltung",
@@ -481,6 +489,28 @@ export function validatePreviewRoutes(value: string): string | null {
     if ("error" in parsed) return `Zeile ${index + 1}: ${parsed.error}`;
   }
   return count > MAX_PREVIEW_ROUTE_LINES ? `Höchstens ${MAX_PREVIEW_ROUTE_LINES} Zeilen` : null;
+}
+
+/** Höchstzahl freigeschalteter Kanäle je Projekt */
+export const MAX_CHAT_CHANNELS = 50;
+/** Ein Kanal: `<dienst>:<kennung>`, z. B. `telegram:-1001234567890` */
+export const CHAT_CHANNEL_PATTERN = /^[a-z][a-z0-9-]{0,30}:[-A-Za-z0-9_.@]{1,100}$/;
+
+/** Kanäle des Chats (`chat.channels`): ein Eintrag je Zeile, `<dienst>:<kennung>`. Liefert die Meldung (mit Zeilennummer) oder `null`. */
+export function validateChatChannels(value: string): string | null {
+  let count = 0;
+  for (const [index, raw] of value.split(/\r?\n/).entries()) {
+    const line = raw.trim();
+    if (line === "") continue;
+    count++;
+    if (!CHAT_CHANNEL_PATTERN.test(line)) return `Zeile ${index + 1}: erwartet <dienst>:<kennung>, z. B. telegram:-1001234567890`;
+  }
+  return count > MAX_CHAT_CHANNELS ? `Höchstens ${MAX_CHAT_CHANNELS} Kanäle je Projekt` : null;
+}
+
+/** Die Kanäle aus dem Wert von `chat.channels` (getrimmt, ohne Leere und Doppelte) */
+export function parseChatChannels(value: string): string[] {
+  return [...new Set(value.split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== ""))];
 }
 
 /**
@@ -1797,6 +1827,47 @@ export const REGISTRY: readonly SettingDef[] = [
       "Aus (Standard): Quine liest CODEOWNERS nicht. Anzeigen: Planer und Plan-Kommentar nennen die Zuständigen der betroffenen Bereiche, die Aufgabenseite zeigt sie. Anfragen: zusätzlich werden die Zuständigen beim Plan zur Freigabe und im Pull Request (als Kommentar mit Erwähnung, höchstens 5, nur Logins mit Quine-Benutzer) angesprochen und in den Benachrichtigungen genannt. Wer freigeben oder prüfen darf, bestimmen weiter die Rechte im Projekt und approvers.",
     section: "owners",
     messages: { choice: "owners.mode muss off, info oder route sein" },
+  }),
+  boolSetting({
+    key: "chat.enabled",
+    scope: "project",
+    default: false,
+    label: "Aufgaben aus dem Chat",
+    description:
+      "An: Quine nimmt im Chat Aufgaben an (`@quine …`, `/quine neu …`), nimmt Antworten auf Rückfragen entgegen und gibt Pläne frei (`freigeben`, `ablehnen <Grund>`), und zwar nur in den Kanälen unten und nur von Chat-Konten, die an einen Quine-Benutzer gebunden sind. Aus (Standard): nichts wird gelesen oder gesendet.",
+    section: "chat",
+    messages: { bool: "chat.enabled muss true oder false sein" },
+  }),
+  stringSetting({
+    key: "chat.channels",
+    scope: "project",
+    default: "",
+    label: "Freigeschaltete Kanäle",
+    description: "Ein Kanal je Zeile als <dienst>:<kennung>, z. B. telegram:-1001234567890. Nur hier lauscht Quine; Aufgaben aus einem Kanal landen in diesem Projekt. Ein Kanal darf nur in einem Projekt stehen.",
+    section: "chat",
+    format: "chat-channels",
+    multiline: true,
+    maxLength: 4000,
+  }),
+  boolSetting({
+    key: "chat.directMessages",
+    scope: "project",
+    default: false,
+    label: "Direktnachrichten erlauben",
+    description: "An: Gebundene Konten dürfen Quine auch per Direktnachricht Aufgaben geben. Aus (Standard): Direktnachrichten dienen nur dem Binden des Kontos (Einmalcode).",
+    section: "chat",
+    messages: { bool: "chat.directMessages muss true oder false sein" },
+  }),
+  choiceSetting({
+    key: "chat.events",
+    scope: "project",
+    options: ["all", "needs-you", "off"],
+    optionLabels: { all: "Alle", "needs-you": "Nur was dich braucht", off: "Keine" },
+    default: "all",
+    label: "Ereignisse im Thread",
+    description: "Alle (Standard): Rückfragen, Plan (Kurzfassung mit Link), Status und Ergebnis gehen als Antwort in den Thread. Nur was dich braucht: nur Rückfragen und Plan zur Freigabe. Keine: nur Antworten auf Befehle. Nie Logs, Diffs oder Geheimnisse.",
+    section: "chat",
+    messages: { choice: "chat.events muss all, needs-you oder off sein" },
   }),
   intSetting({
     key: "learning.minEvents",

@@ -45,7 +45,8 @@
       "user": "user",
       "token": "API token",
       "ticket": "ticket",
-      "system": "system"
+      "system": "system",
+      "chat": "chat"
     },
     "groups": {
       "task": "Tasks",
@@ -62,7 +63,8 @@
       "data": "Import/export",
       "patch": "Patches",
       "pr": "Pull requests",
-      "audit": "Audit log"
+      "audit": "Audit log",
+      "chat": "Chat"
     },
     "targets": {
       "agent": "Agent",
@@ -82,7 +84,8 @@
       "task": "Task",
       "token": "API token",
       "user": "User",
-      "worker": "Worker"
+      "worker": "Worker",
+      "chat_account": "Chat account"
     },
     "actions": {
       "agent_create": "Agent created",
@@ -138,7 +141,14 @@
       "view_delete": "View deleted",
       "view_update": "View changed",
       "worker_net_check": "Network self-test requested",
-      "worker_settings": "Worker settings changed"
+      "worker_settings": "Worker settings changed",
+      "chat_answer": "Answer from chat",
+      "chat_bind": "Chat account bound",
+      "chat_bind_code": "One-time code for chat account requested",
+      "chat_plan_approve": "Plan approved from chat",
+      "chat_plan_reject": "Plan rejected from chat",
+      "chat_task_create": "Task created from chat",
+      "chat_unbind": "Chat account unbound"
     }
   }
 }

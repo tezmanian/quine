@@ -1,0 +1,9 @@
+{
+  "name": "@quine/plugin-chat-fake",
+  "version": "0.0.0",
+  "extensionPoint": "trigger",
+  "displayName": "Fake-Chat",
+  "description": "Test-Plugin: ein Chat-Dienst (telegram) im Speicher mit Gesprächs-Erweiterung",
+  "permissions": {},
+  "configSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+}

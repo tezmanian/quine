@@ -407,6 +407,7 @@ export interface StringSettingDef extends SettingDefBase {
   default: string;
   maxLength: number;
   format?:
+    | "chat-channels"
     | "glob-list"
     | "https-url"
     | "liquid-template"
@@ -1107,7 +1108,7 @@ export interface McpServersView {
 
 /** Akteur eines Audit-Eintrags (`GET /api/audit`, Server: `apps/server/src/audit-log.ts`) */
 export interface AuditActorView {
-  kind: "user" | "token" | "ticket" | "system";
+  kind: "user" | "token" | "ticket" | "chat" | "system";
   id: string;
   name: string;
   tokenId?: string;

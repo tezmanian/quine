@@ -288,6 +288,10 @@
       "owners": {
         "title": "Ownership (CODEOWNERS)",
         "description": "Quine reads CODEOWNERS from the default branch and knows who owns which part. Default: off. Owners are mapped to users via the ticket logins (decision 0038); rights never change because of it."
+      },
+      "chat": {
+        "title": "Chat (tasks from chat)",
+        "description": "Give tasks, answer questions and approve plans from a chat service (decision 0042, building block A; first service: Telegram). Default: off. Only chat accounts bound to a Quine user may trigger anything; the user's rights in the project apply. No merge, no push, no settings from chat."
       }
     },
     "title": "Settings",
@@ -856,6 +860,27 @@
         "off": "Off",
         "info": "Show",
         "route": "Route"
+      }
+    },
+    "chat_enabled": {
+      "label": "Tasks from chat",
+      "description": "On: Quine accepts tasks in chat (`@quine …`, `/quine neu …`), takes answers to questions and approves plans (`freigeben`, `ablehnen <reason>`), only in the channels below and only from chat accounts bound to a Quine user. Off (default): nothing is read or sent."
+    },
+    "chat_channels": {
+      "label": "Enabled channels",
+      "description": "One channel per line as <service>:<id>, e.g. telegram:-1001234567890. Quine only listens here; tasks from a channel go to this project. A channel may be listed in one project only."
+    },
+    "chat_directMessages": {
+      "label": "Allow direct messages",
+      "description": "On: bound accounts may also give Quine tasks by direct message. Off (default): direct messages are only used to bind the account (one-time code)."
+    },
+    "chat_events": {
+      "label": "Events in the thread",
+      "description": "All (default): questions, plan (short summary with link), status and result are posted as replies in the thread. Only what needs you: only questions and the plan awaiting approval. None: only replies to commands. Never logs, diffs or secrets.",
+      "options": {
+        "all": "All",
+        "needs-you": "Only what needs you",
+        "off": "None"
       }
     }
   }

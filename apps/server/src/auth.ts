@@ -5,6 +5,7 @@ import type { Role } from "./roles.js";
 import type { ServerConfig } from "./config.js";
 import { ApiError, notFound } from "./errors.js";
 import { uuidv7 } from "./ids.js";
+import { isChatProvider, isUnbound } from "./chat-accounts.js";
 import { LOCAL_PROVIDER } from "./credentials.js";
 
 /** Laufzeiten (Entscheidung 0017): Sitzung 7 Tage gleitend, höchstens 30 Tage; `state` 10 Minuten. */
@@ -135,6 +136,8 @@ export class AuthService {
   }
 
   private plugin(id: string): LoadedPlugin<AuthProvider> {
+    // Identitäten von Chat-Diensten (Entscheidung 0042) taugen nie zum Anmelden, auch wenn ein Plugin diese Kennung trüge.
+    if (isChatProvider(id)) throw notFound("Anmeldeanbieter", id);
     const found = this.deps.plugins.find((p) => p.instance.id === id);
     if (!found) throw notFound("Anmeldeanbieter", id);
     return found;
@@ -395,7 +398,7 @@ export class AuthService {
     return (await this.deps.store.users.list()).map((u) => ({
       ...toPublic(u),
       identities: identities
-        .filter((i) => i.userId === u.id)
+        .filter((i) => i.userId === u.id && !isUnbound(i))
         .map((i) => ({
           provider: i.provider,
           ...(i.login === undefined ? {} : { login: i.login }),
@@ -419,7 +422,7 @@ export class AuthService {
       createdAt: u.createdAt,
       ...(u.lastLoginAt === undefined ? {} : { lastLoginAt: u.lastLoginAt }),
       identities: identities
-        .filter((i) => i.userId === u.id)
+        .filter((i) => i.userId === u.id && !isUnbound(i))
         .map((i) => ({ provider: i.provider, subject: i.subject, ...(i.login === undefined ? {} : { login: i.login }) })),
     }));
   }

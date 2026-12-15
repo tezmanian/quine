@@ -1,0 +1,4 @@
+chat.channels
+chat.directMessages
+chat.enabled
+chat.events

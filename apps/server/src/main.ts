@@ -7,6 +7,7 @@ async function main(): Promise<void> {
   const server = await listen(quine);
   quine.pullRequests.start(); // fragt offene Pull Requests ab (QUINE_PR_POLL_MS)
   quine.intake.start(); // fragt die Ticketsysteme ab (QUINE_INTAKE_POLL_MS)
+  quine.chat.start(); // meldet Chat-Plugins an, solange chat.enabled für ein Projekt gilt
   quine.clarifications.start(); // Erinnerung und Frist für Rückfragen (jede Minute)
 
   let stopping = false;

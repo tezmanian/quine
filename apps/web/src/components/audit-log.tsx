@@ -5,7 +5,7 @@ import { actionLabel, actorKindLabel, actorText, auditExportHref, auditHref, pro
 import type { AuditEntryView, Project } from "@/lib/types";
 
 /** Gruppen der Aktionen für den Filter (Präfix vor dem Punkt) */
-export const AUDIT_ACTION_GROUPS = ["task", "plan", "project", "member", "settings", "worker", "agent", "skill", "plugin", "token", "user", "data", "patch", "pr", "audit"] as const;
+export const AUDIT_ACTION_GROUPS = ["task", "plan", "chat", "project", "member", "settings", "worker", "agent", "skill", "plugin", "token", "user", "data", "patch", "pr", "audit"] as const;
 
 /** Filterleiste: GET-Formular auf derselben Seite (Zeitraum, Person, Projekt, Aktion, Ergebnis); ein neuer Filter beginnt wieder auf der ersten Seite. */
 async function Filters({ params, projects }: { params: AuditParams; projects: Pick<Project, "id" | "name">[] }) {
