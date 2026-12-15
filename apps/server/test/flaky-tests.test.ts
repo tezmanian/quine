@@ -49,4 +49,21 @@ describe("bekannte Wackler", () => {
     await f.record("p", ["a\nb", ""]);
     expect((await f.list("p")).map((e) => e.name)).toEqual(["a b"]);
   });
+
+  it("Testnamen: eine Zeile, ohne Steuerzeichen und Token-Muster, gekürzt; die Liste bleibt begrenzt", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "flaky-"));
+    const clock = { t: 1_800_000_000_000 };
+    const f = make(dir, clock);
+    const fake = ["gh", "p_", "C".repeat(24)].join("");
+    await f.record("p", [`e2e/a.spec.ts:1 › Test\n\u0007${fake} ${"x".repeat(400)}`]);
+    const [entry] = await f.list("p");
+    expect(entry?.name.length).toBeLessThanOrEqual(200);
+    expect(entry?.name).not.toMatch(/[\n\u0007]/);
+    expect(entry?.name).not.toContain(fake);
+    for (let i = 0; i < 520; i++) {
+      clock.t += 1000;
+      await f.record("p", [`t.test.ts › Test ${i}`]);
+    }
+    expect(await f.list("p")).toHaveLength(500);
+  });
 });
