@@ -215,6 +215,8 @@ export interface ClaimResponse {
   clarification?: ClarificationInfo;
   /** Nur bei plan-Jobs mit `planning.split = suggest` (Entscheidung 0040): Angebot zur Zerlegung; fehlt bei älteren Servern und sonst */
   split?: { maxChildren: number; child: boolean; epic: boolean };
+  /** Nur bei plan-Jobs mit `evidence.planner` (Entscheidung 0043, Baustein B): gekürzte, geschwärzte Nachweise als Daten für den Prompt; fehlt bei älteren Servern und sonst */
+  evidence?: { id: string; kind: string; claim: string; confidence: number; coverage: string; limits: string }[];
   /** Wirksames `learning.mode` des Projekts (Entscheidung 0033); fehlt bei älteren Servern (dann wie `off`) */
   learning?: { mode: "off" | "suggest" | "use-only" };
   /** Wirksames `owners.mode` des Projekts (Zuständigkeit aus CODEOWNERS); fehlt bei älteren Servern (dann wie `off`: CODEOWNERS wird nicht gelesen und nichts gemeldet) */
