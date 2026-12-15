@@ -789,3 +789,41 @@ describe("Aufbewahrung der Lauf-Dateien (runs.*)", () => {
     expect((await h.api("PATCH", "/api/settings", { "runs.maxTotalMb": 1024 })).status).toBe(200);
   });
 });
+
+describe("chat.* (Entscheidung 0042): Standard aus, nur je Projekt", () => {
+  it("steht im Register: Abschnitt chat, nur je Projekt, Standard aus", async () => {
+    const h = await setup();
+    const r = await h.api<SettingsView>("GET", "/api/settings");
+    expect(r.json.registry.find((e) => e.key === "chat.enabled")).toMatchObject({ scope: "project", type: "bool", default: false, section: "chat" });
+    expect(r.json.registry.find((e) => e.key === "chat.directMessages")).toMatchObject({ scope: "project", type: "bool", default: false, section: "chat" });
+    expect(r.json.registry.find((e) => e.key === "chat.channels")).toMatchObject({ scope: "project", type: "string", default: "", format: "chat-channels", multiline: true, section: "chat" });
+    expect(r.json.registry.find((e) => e.key === "chat.events")).toMatchObject({ scope: "project", type: "choice", default: "all", options: ["all", "needs-you", "off"], section: "chat" });
+    for (const key of ["chat.enabled", "chat.channels", "chat.directMessages", "chat.events"]) expect(r.json.global).not.toHaveProperty(key);
+    expect(r.json.sections.map((s) => s.id)).toContain("chat");
+  });
+
+  it("neue Projekte: alles aus; PATCH prüft Schalter, Auswahl und Kanäle", async () => {
+    const h = await setup();
+    const p = await h.project();
+    const get = async () => (await h.api<ProjectSettings>("GET", `/api/projects/${p.id}/settings`)).json.settings;
+    expect((await get()).find((s) => s.key === "chat.enabled")).toMatchObject({ value: false, source: "default" });
+    expect((await get()).find((s) => s.key === "chat.directMessages")).toMatchObject({ value: false });
+    for (const [key, bad, text] of [
+      ["chat.enabled", "ja", "chat.enabled muss true oder false sein"],
+      ["chat.directMessages", 1, "chat.directMessages muss true oder false sein"],
+      ["chat.events", "viele", "chat.events muss all, needs-you oder off sein"],
+      ["chat.channels", "telegram", "Zeile 1: erwartet <dienst>:<kennung>"],
+      ["chat.channels", "telegram:-100\nBÖSE:x", "Zeile 2"],
+      ["chat.channels", Array.from({ length: 51 }, (_, i) => `telegram:${i}`).join("\n"), "Höchstens 50 Kanäle"],
+    ] as const) {
+      const r = await h.api<{ error: { message: string } }>("PATCH", `/api/projects/${p.id}/settings`, { [key]: bad });
+      expect(r.status, `${key}=${String(bad).slice(0, 20)}`).toBe(400);
+      expect(r.json.error.message).toContain(text);
+    }
+    const ok = await h.api<ProjectSettings>("PATCH", `/api/projects/${p.id}/settings`, { "chat.enabled": true, "chat.channels": "telegram:-1001\n\n  telegram:@kanal  ", "chat.events": "needs-you" });
+    expect(ok.status).toBe(200);
+    expect(ok.json.settings.find((s) => s.key === "chat.enabled")).toMatchObject({ own: true, value: true });
+    // globale Werte gibt es nicht
+    expect((await h.api("PATCH", "/api/settings", { "chat.enabled": true })).status).toBe(400);
+  });
+});

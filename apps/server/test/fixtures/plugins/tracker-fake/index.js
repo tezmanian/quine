@@ -39,6 +39,20 @@ export default function factory() {
       if (state.linkError) throw new Error(state.linkError);
     },
   };
+  if (state.withCreateIssue) {
+    // Erweiterung wie beim GitHub-Plugin (Entscheidung 0042): Tickets anlegen; `createIssueError` lässt es scheitern
+    tracker.capabilities = async () => {
+      if (state.capabilitiesError) throw new Error(state.capabilitiesError);
+      return { createIssue: state.noCreateIssueCapability ? false : true, subIssues: false, blockers: false, issueTypes: false, nativeStatus: false };
+    };
+    tracker.createIssue = async (project, input) => {
+      state.calls.push({ method: "createIssue", project, input: structuredClone(input) });
+      if (state.createIssueError) throw new Error(state.createIssueError);
+      const externalId = `${project}#${100 + state.issues.length}`;
+      state.issues.push({ project, externalId, url: `https://example.test/${project}/issues/${100 + state.issues.length}`, title: input.title, body: input.body, labels: input.labels ?? [], updatedAt: "2026-12-13T10:00:00Z" });
+      return { externalId, url: `https://example.test/${project}/issues/${externalId.split("#")[1]}` };
+    };
+  }
   if (!state.noLabelDecision) {
     tracker.listComments = async (externalId, opts) => {
       state.calls.push({ method: "listComments", externalId, opts: opts ? { ...opts } : undefined });

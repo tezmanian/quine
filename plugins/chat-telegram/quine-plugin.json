@@ -1,0 +1,41 @@
+{
+  "name": "@quine/plugin-chat-telegram",
+  "version": "0.1.0",
+  "extensionPoint": "trigger",
+  "displayName": "Chat: Telegram",
+  "description": "Aufgaben aus Telegram: Bot per long polling (getUpdates, ohne öffentliche Adresse), Antworten im Thread, Freigabe per Wort oder Button (Entscheidung 0042, Baustein A)",
+  "permissions": {
+    "network": [
+      "api.telegram.org"
+    ],
+    "secrets": [
+      "TELEGRAM_BOT_TOKEN"
+    ]
+  },
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "pollTimeoutSeconds": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 50,
+        "default": 25,
+        "description": "Wartezeit einer Abfrage (long polling, Sekunden). Die Abfrage kehrt früher zurück, sobald es etwas gibt."
+      },
+      "maxBackoffSeconds": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 600,
+        "default": 60,
+        "description": "Längste Pause nach einem Fehler der Telegram-API (Sekunden); sie verdoppelt sich ab einer Sekunde. Bei Ratenbegrenzung (429) gilt die Angabe von Telegram."
+      },
+      "notifyChatId": {
+        "type": "string",
+        "pattern": "^(-?[0-9]{1,20})?$",
+        "default": "",
+        "description": "Chat-ID, an die Benachrichtigungen (Notifier) gehen. Leer: das Plugin sendet keine allgemeinen Benachrichtigungen; Antworten im Thread einer Aufgabe gehen immer an deren Chat."
+      }
+    },
+    "additionalProperties": false
+  }
+}

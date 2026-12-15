@@ -27,5 +27,6 @@ schedule
 board
 mcp
 scm
+chat
 plugins
 auth-oidc
