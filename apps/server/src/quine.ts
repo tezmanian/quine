@@ -1034,6 +1034,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   review.setTasks(tasks);
   conflicts.setTasks(tasks);
   conflicts.setReview(reviewAgent);
+  staleBranch.setReview(reviewAgent);
   reviewAgent.setTasks(tasks);
   reviewAgent.setFixes(ci);
   ci.setReview(reviewAgent);

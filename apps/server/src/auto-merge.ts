@@ -457,6 +457,8 @@ export class AutoMerge {
         return block("update-requested", "Der Pull Request ist nicht aktuell; die Aktualisierung wurde für diesen Commit schon versucht.");
       case "busy":
         return block("fix-pending", "Eine Nachbesserung ist beschlossen und noch nicht erledigt.");
+      case "review-first":
+        return block("review-findings", `Der Pull Request ist veraltet; main wird nach den offenen Befunden nachgezogen.${fresh.note}`);
       case "limit":
         return human(headSha, "update-limit", `Der Pull Request ist ${fresh.behindBy} Commits hinter dem Standard-Branch, aber die Obergrenze für automatische Nachbesserungen ist erreicht.`);
       case "fresh":
