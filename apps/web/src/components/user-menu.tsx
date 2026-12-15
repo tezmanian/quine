@@ -50,9 +50,14 @@ export function UserMenu({ name, role, avatarUrl, withTestIds = true }: { name: 
         </span>
       </div>
       {withTestIds && (
+        <>
         <Link href="/profile/api-tokens" className="block text-sm text-muted-foreground underline-offset-2 hover:underline" data-testid="api-tokens-link">
           {t("apiTokens.menu")}
         </Link>
+        <Link href="/profile/chat" className="block text-sm text-muted-foreground underline-offset-2 hover:underline" data-testid="chat-accounts-link">
+          {t("chatAccounts.menu")}
+        </Link>
+        </>
       )}
       <form action={logoutAction} onSubmit={() => disconnect()}>
         <Button type="submit" variant="outline" size="sm" className="w-full" {...id("logout")}>

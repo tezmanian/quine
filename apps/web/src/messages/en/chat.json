@@ -1,0 +1,51 @@
+{
+  "chatAccounts": {
+    "title": "Chat accounts",
+    "menu": "Chat accounts",
+    "intro": "Bind your account in a chat service to your Quine profile. Only bound accounts can create tasks or approve plans in chat; your project permissions apply as in the web UI.",
+    "noAuthPlugin": "Chat accounts need an auth plugin. Without sign-in there is no profile an account could be bound to.",
+    "issueTitle": "Bind an account",
+    "service": "Service",
+    "howTo": "Request a one-time code and send it to the service's bot as a direct message. The code works once and expires after a short time.",
+    "issue": "Request code",
+    "issuing": "Requesting code …",
+    "codeIssued": "The code was issued.",
+    "shownOnce": "One-time code for {service}. It is shown only now.",
+    "codeHint": "Send it to the bot as a direct message. It is valid for {minutes} minutes (until {until}) and only once. Do not share it.",
+    "none": "No chat account bound yet.",
+    "colService": "Service",
+    "colAccount": "Account",
+    "colAction": "Action",
+    "unbind": "Unbind",
+    "unbound": "The chat account was unbound.",
+    "confirmUnbind": "Unbind chat account {account} ({service})? Afterwards this account triggers nothing in chat.",
+    "error": {
+      "service": "Unknown chat service.",
+      "missing": "It is missing which account to unbind."
+    }
+  },
+  "chatChannels": {
+    "title": "Chat channels",
+    "intro": "Channels and groups where bound users may create tasks for this project. A channel belongs to exactly one project. It is stored in the \"Chat channels\" setting (chat.channels).",
+    "disabled": "Chat is off for this project (setting \"Enable chat\"). The channels only apply once it is switched on.",
+    "none": "No channel entered yet.",
+    "channel": "Channel (<service>:<id>)",
+    "hint": "Format <service>:<id>, e.g. telegram:-1001234567890. At most {max} channels per project.",
+    "add": "Add channel",
+    "remove": "Remove",
+    "added": "The channel was added.",
+    "removed": "The channel was removed.",
+    "readOnly": "You lack the permission to change project settings, so the channels cannot be changed.",
+    "error": {
+      "format": "Invalid channel: expected <service>:<id>, e.g. telegram:-1001234567890.",
+      "duplicate": "The channel is already entered.",
+      "max": "At most 50 channels per project.",
+      "conflict": "The channel already belongs to project \"{project}\". A channel can only belong to one project.",
+      "missing": "The project or channel is missing."
+    }
+  },
+  "chatOrigin": {
+    "channel": "from chat: {service} · {channel}",
+    "direct": "from chat: {service} · direct message"
+  }
+}
