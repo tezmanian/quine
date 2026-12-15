@@ -221,13 +221,16 @@ export class ProposalStore {
   constructor(private readonly deps: { dataDir: string; log: Logger }) {}
 
   private file(projectId: Id): string {
+    // Die ID kommt aus der URL: nur sichere Zeichen, nie ein Pfadtrenner oder `..`
+    if (!/^[A-Za-z0-9_-]+$/.test(projectId)) throw notFound("Projekt", projectId);
     return join(this.deps.dataDir, "projects", projectId, "proposals.json");
   }
 
   private async read(projectId: Id): Promise<FileState> {
+    const file = this.file(projectId); // wirft bei unsicherer ID, bevor gelesen wird
     let text: string;
     try {
-      text = await readFile(this.file(projectId), "utf8");
+      text = await readFile(file, "utf8");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") this.deps.log.warn("proposals.json konnte nicht gelesen werden; es gilt: keine Vorschläge");
       return { proposals: [] };
@@ -460,6 +463,7 @@ export class Analyzer {
    * Wiederholung gibt dieselbe Aufgabe zurück. Ein verworfener Vorschlag lässt sich nicht bestätigen (409).
    */
   async confirm(projectId: Id, proposalId: Id, by: string): Promise<Proposal> {
+    if (!(await this.deps.storage.projects.get(projectId))) throw notFound("Projekt", projectId);
     const done = await this.deps.store.update(projectId, async (state) => {
       const found = state.proposals.find((p) => p.id === proposalId);
       if (!found) throw notFound("Vorschlag", proposalId);
@@ -474,6 +478,7 @@ export class Analyzer {
 
   /** Ein Mensch verwirft; wiederholbar. Ein bestätigter Vorschlag lässt sich nicht verwerfen (409). */
   async dismiss(projectId: Id, proposalId: Id, by: string): Promise<Proposal> {
+    if (!(await this.deps.storage.projects.get(projectId))) throw notFound("Projekt", projectId);
     const done = await this.deps.store.update(projectId, (state) => {
       const found = state.proposals.find((p) => p.id === proposalId);
       if (!found) throw notFound("Vorschlag", proposalId);

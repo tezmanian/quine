@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -87,6 +87,8 @@ describe("ProposalStore", () => {
     expect((await store.list("p1")).map((p) => p.id)).toEqual(["b", "a"]);
     expect((await new ProposalStore({ dataDir: dir, log: silent }).list("p1", "proposed")).map((p) => p.id)).toEqual(["a"]);
     expect(await store.list("anderes")).toEqual([]);
+    for (const id of ["", "..", "a/b", "a\\b", "x/../p1"]) await expect(store.list(id)).rejects.toMatchObject({ status: 404 });
+    await expect(store.update("../p1", () => ({ result: undefined }))).rejects.toMatchObject({ status: 404 });
   });
 
   it("kaputte Datei gilt als leer und wird beim nächsten Schreiben ersetzt", async () => {
@@ -153,7 +155,7 @@ describe("Analyzer (Dienst)", () => {
       now: () => new Date("2026-12-14T10:00:00.000Z"),
       log: silent,
     });
-    return { analyzer, added, created, audit };
+    return { analyzer, added, created, audit, dir };
   }
 
   it("complete legt Nachweise (Art note) und proposed-Vorschläge an, nie Aufgaben", async () => {
@@ -184,6 +186,16 @@ describe("Analyzer (Dienst)", () => {
     await expect(analyzer.confirm("p1", v2?.id ?? "", "u1")).rejects.toMatchObject({ status: 409 });
     await expect(analyzer.confirm("p1", "gibt-es-nicht", "u1")).rejects.toMatchObject({ status: 404 });
     expect(created).toEqual(["V1"]);
+  });
+
+  it("confirm/dismiss mit unbekannter oder pfadartiger Projekt-ID: 404, keine Datei, keine Aufgabe", async () => {
+    const { analyzer, created, dir } = build();
+    for (const id of ["unbekannt", "x/../p1", "../p1", "x%2F..%2Fp1", ".."]) {
+      await expect(analyzer.confirm(id, "v", "u1")).rejects.toMatchObject({ status: 404 });
+      await expect(analyzer.dismiss(id, "v", "u1")).rejects.toMatchObject({ status: 404 });
+    }
+    expect(created).toEqual([]);
+    expect(existsSync(join(dir, "projects"))).toBe(false);
   });
 
   it("scheitert das Anlegen der Aufgabe, bleibt der Vorschlag proposed", async () => {

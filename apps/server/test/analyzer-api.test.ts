@@ -202,4 +202,16 @@ describe("Analyzer-Lauf: Rollen", () => {
     expect((await r.as.admin("PUT", `/api/projects/${p.id}/members/${r.ids.member}`, { role: "none" })).status).toBe(200);
     expect((await r.as.member("GET", `/api/projects/${p.id}/proposals`)).status).toBe(404);
   });
+
+  it("kodierte Pfad-ID auf ein Projekt mit Rolle none umgeht die Rollenprüfung nicht", async () => {
+    const r = await roleSetup({ extraPlugins: ["analyzer-fake"] });
+    const p = await r.h.project();
+    expect((await r.as.admin("PUT", `/api/projects/${p.id}/members/${r.ids.member}`, { role: "none" })).status).toBe(200);
+    const evil = `x%2F..%2F${p.id}`;
+    for (const action of ["confirm", "dismiss"]) {
+      expect((await r.as.member("POST", `/api/projects/${evil}/proposals/v/${action}`)).status).toBe(404);
+      expect((await r.as.member("POST", `/api/projects/${p.id}/proposals/v/${action}`)).status).toBe(404);
+    }
+    expect((await r.as.member("POST", `/api/projects/${evil}/analyze`)).status).toBe(404);
+  });
 });
