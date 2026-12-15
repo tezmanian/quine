@@ -3,7 +3,7 @@ import { redactTokenPatterns } from "./agents.js";
 
 /**
  * Namen einzelner fehlgeschlagener Tests für die Wackler-Liste. Quelle sind die Annotations der roten Check-Läufe (vitest und
- * Playwright schreiben `::error title=…`, der Titel ist `datei › Test` bzw. `datei:zeile › Test`). Die Methode `getCheckAnnotations`
+ * Playwright schreiben `::error title=…`, der Titel ist `datei:zeile:spalte › Test` bei Playwright und `datei > Suite > Test` bei vitest). Die Methode `getCheckAnnotations`
  * ist eine optionale Zusatzmethode der SCM-Plugins außerhalb des SDK (Vorschlag in inbox/2026-12-15-check-annotations.md); fehlt sie,
  * scheitert der Aufruf oder nennt keine Annotation einen Test (z. B. Fehler bei der Einrichtung), fehlt der Lauf in der Zuordnung und
  * es zählt wie bisher der Name des Laufs.
@@ -21,8 +21,8 @@ export const MAX_TESTS_PER_RUN = 20;
 export const MAX_RUNS_READ = 10;
 const MAX_TEST_NAME = 200;
 
-/** Eng gefasst: Dateipfad, optional `:zeile`, dann ` › ` und der Name. Meldungen der Workflow-Befehle (ohne Titel) zählen nie als Test. */
-const TEST_TITLE = /^[^\s›]+\.[cm]?[jt]sx?(?::\d+){0,2} › \S/;
+/** Eng gefasst: optional `[Projekt] › `, Dateipfad, optional `:zeile[:spalte]`, dann ` › ` (Playwright) oder ` > ` (vitest, Reporter `github-actions`) und der Name. Meldungen der Workflow-Befehle (ohne Titel) zählen nie als Test. */
+const TEST_TITLE = /^(?:\[[^\]\s]+\] › )?[^\s›>]+\.[cm]?[jt]sx?(?::\d+){0,2} [›>] \S/;
 
 /** Eine Zeile, ohne Steuerzeichen und Token-Muster, gekürzt (erst bereinigen, dann kürzen) */
 export function cleanTestName(text: string): string {

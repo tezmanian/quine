@@ -14,6 +14,16 @@ describe("failedTestNames", () => {
     expect(await failedTestNames(scm, REPO, runs, log())).toEqual({ e2e: ["e2e/smoke.spec.ts:234 › Worker: Panel"], check: ["test/pull-requests.test.ts › Neustart nach Pull Request"] });
   });
 
+  it("erkennt vitest (' > ') und Playwright mit Spalte und Projektpräfix", async () => {
+    const scm = scmWith(async (id) => (id === "1" ? [fail("[chromium] › e2e/a.spec.ts:5:3 › Palette: suchen"), fail("e2e/b.spec.ts:7:1 › Zwei")] : [fail("test/x.test.ts > Suite > Test eins")]));
+    expect(await failedTestNames(scm, REPO, runs, log())).toEqual({ e2e: ["[chromium] › e2e/a.spec.ts:5:3 › Palette: suchen", "e2e/b.spec.ts:7:1 › Zwei"], check: ["test/x.test.ts > Suite > Test eins"] });
+  });
+
+  it("lehnt Titel ohne Dateiendung ab", async () => {
+    const scm = scmWith(async () => [fail("Run pnpm test > failed"), fail("build › lint"), fail("[x] › npm install › boom")]);
+    expect(await failedTestNames(scm, REPO, runs, log())).toEqual({});
+  });
+
   it("Meldungen ohne Testtitel zählen nicht (Workflow-Befehle, Einrichtung): der Lauf fehlt in der Zuordnung", async () => {
     const scm = scmWith(async () => [fail(undefined), fail("Process completed with exit code 1"), fail("E: Failed to fetch https://packages.microsoft.com 403"), fail("e2e/a.spec.ts › warn", "warning")]);
     expect(await failedTestNames(scm, REPO, runs, log())).toEqual({});

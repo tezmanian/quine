@@ -12,3 +12,5 @@ getCheckAnnotations?(repoUrl: string, checkId: string): Promise<{ title?: string
 ```
 
 Gitea und GitLab kennen die Methode noch nicht; dort bleibt es beim Namen des Laufs.
+
+**Titelformate (Nachtrag):** vitest (Reporter `github-actions`, in der CI automatisch) schreibt `datei > Suite > Test`; Playwright braucht in der CI den Reporter `github` (gesetzt in `apps/web/playwright.config.ts`, nur bei `GITHUB_ACTIONS=true`) und schreibt `datei:zeile:spalte › Test`, ggf. mit `[Projekt] › ` davor. Der Server akzeptiert beide Trenner, nur mit Dateiendung im Titel.

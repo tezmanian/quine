@@ -512,6 +512,46 @@ describe("Rote CI auf main: einmal neu starten (merge.rerunOnRed)", () => {
       expect(await flakyNames(c)).toEqual([[TEST, 1]]);
     });
 
+    describe("Fortsetzen nach rotem Neustart", () => {
+      const redAfterRerun = async () => {
+        const c = await redMain({ "merge.rerunOnRed": true });
+        c.h.scm.annotations = { "9": [{ title: TEST, message: "m", level: "failure" }] };
+        await poll(c.h);
+        c.h.scm.commitChecks![MERGE_SHA] = [{ ...red(10) }];
+        await poll(c.h);
+        expect(await paused(c.h, c.p.id)).toBe(true);
+        return c;
+      };
+
+      it("Fortsetzen nach grünem Neustart zählt die Tests", async () => {
+        const c = await redAfterRerun();
+        green(c);
+        await poll(c.h);
+        expect(await flakyNames(c)).toEqual([]); // noch pausiert
+        await set(c.h, c.p.id, { "project.paused": false });
+        await poll(c.h);
+        expect(await flakyNames(c)).toEqual([[TEST, 1]]);
+      });
+
+      it("Fortsetzen nach rotem Neustart zählt nichts", async () => {
+        const c = await redAfterRerun();
+        await set(c.h, c.p.id, { "project.paused": false });
+        await poll(c.h);
+        expect(await flakyNames(c)).toEqual([]);
+      });
+
+      it("doppeltes Fortsetzen zählt einmal", async () => {
+        const c = await redAfterRerun();
+        green(c);
+        await set(c.h, c.p.id, { "project.paused": false });
+        await poll(c.h);
+        await set(c.h, c.p.id, { "project.paused": true });
+        await set(c.h, c.p.id, { "project.paused": false });
+        await poll(c.h);
+        expect(await flakyNames(c)).toEqual([[TEST, 1]]);
+      });
+    });
+
     it("Plugin ohne getCheckAnnotations: Name des Laufs", async () => {
       const c = await redMain({ "merge.rerunOnRed": true });
       const project = await c.h.quine.uow.read.projects.get(c.p.id);

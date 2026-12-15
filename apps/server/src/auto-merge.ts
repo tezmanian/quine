@@ -106,6 +106,8 @@ const mergeSchema = z.object({
       at: z.string(),
       seenRunIds: z.array(z.string()),
       started: z.boolean().optional(),
+      /** Die Tests sind schon in die Wackler-Liste gezählt (nie doppelt, auch nicht beim Fortsetzen) */
+      counted: z.boolean().optional(),
       /** Namen der roten Läufe und, soweit aus den Annotations bekannt, ihrer fehlgeschlagenen Tests (vor dem Neustart gelesen); für die Wackler-Liste, wenn main danach grün ist */
       failedNames: z.array(z.string()).optional(),
       failedTests: z.record(z.array(z.string())).optional(),
@@ -591,6 +593,49 @@ export class AutoMerge {
         this.deps.log.warn("Auto-Merge: CI des Merge-Commits konnte nicht abgefragt werden", { taskId, message: message(error) });
       }
     }
+    await this.observeResumed();
+  }
+
+  /**
+   * Der Betreiber hat ein nach rotem Neustart pausiertes Projekt fortgesetzt: Sind die Läufe des Merge-Commits jetzt alle grün,
+   * zählt die Wackler-Liste die Tests des Merkers einmalig. Ist der Neustart rot geblieben, wird nichts gezählt.
+   */
+  private async observeResumed(): Promise<void> {
+    const state = await this.load();
+    const entries = Object.entries(state.tasks).filter(([taskId, t]) => {
+      const m = t.merge;
+      return m?.status === "red" && m.rerun !== undefined && m.rerun.counted !== true && m.mergeSha !== undefined && state.alerts[m.projectId]?.taskId === taskId;
+    });
+    for (const [taskId, t] of entries) {
+      const merge = t.merge as MergeRecord;
+      try {
+        if (PAUSED_DEF && this.deps.settings.resolve(PAUSED_DEF, merge.projectId).value) continue;
+        const project = await this.deps.uow.read.projects.get(merge.projectId);
+        const entry = project ? this.deps.scm.get(project.scmPlugin) : undefined;
+        if (!project || !entry || merge.mergeSha === undefined || typeof entry.scm.getCommitChecks !== "function") continue;
+        const runs = latestRuns(await entry.scm.getCommitChecks(project.repoUrl, merge.mergeSha));
+        if (runs.length === 0 || runs.some((r) => r.status !== "completed" || r.conclusion === undefined || !SUCCESS.has(r.conclusion))) continue;
+        await this.countRerun(taskId, project, merge, runs);
+      } catch (error) {
+        this.deps.log.warn("Auto-Merge: Fortsetzen nach rotem Neustart konnte nicht ausgewertet werden", { taskId, message: message(error) });
+      }
+    }
+  }
+
+  /** Wackler: nur Läufe, die jetzt grün sind; je Lauf seine Tests, sonst der Name des Laufs. Höchstens einmal je Merge (`counted`, vor dem Zählen gespeichert). */
+  private async countRerun(taskId: Id, project: Project, merge: MergeRecord, runs: readonly CheckRun[]): Promise<void> {
+    if (merge.rerun === undefined || merge.rerun.counted === true) return;
+    const green = new Set(runs.map((r) => r.name));
+    const names = flakyNamesFor((merge.rerun.failedNames ?? []).filter((n) => green.has(n)), merge.rerun.failedTests);
+    let first = false;
+    await this.mutate((s) => {
+      const m = s.tasks[taskId]?.merge;
+      if (m?.rerun && m.rerun.counted !== true) {
+        m.rerun.counted = true;
+        first = true;
+      }
+    });
+    if (first && names.length > 0) await this.deps.flaky?.record(project.id, names);
   }
 
   private async observeOne(taskId: Id, merge: MergeRecord): Promise<void> {
@@ -690,10 +735,7 @@ export class AutoMerge {
   private async rerunGreen(taskId: Id, project: Project, merge: MergeRecord, mergeSha: string, runs: readonly CheckRun[]): Promise<void> {
     this.deps.log.info("Auto-Merge: main nach Rerun grün", { taskId, projectId: project.id, commit: mergeSha.slice(0, 12) });
     const scm = this.deps.scm.get(project.scmPlugin)?.scm;
-    // Wackler: nur Läufe, die jetzt grün sind; je Lauf seine Tests, sonst der Name des Laufs
-    const green = new Set(runs.map((r) => r.name));
-    const names = flakyNamesFor((merge.rerun?.failedNames ?? []).filter((n) => green.has(n)), merge.rerun?.failedTests);
-    if (names.length > 0) await this.deps.flaky?.record(project.id, names);
+    await this.countRerun(taskId, project, merge, runs);
     try {
       await scm?.comment(project.repoUrl, merge.prNumber, withMarker(`main nach Rerun grün: Die CI des Merge-Commits ${mergeSha.slice(0, 12)} war zuerst rot und ist nach dem einmaligen Neustart der fehlgeschlagenen Läufe grün. Das Projekt bleibt aktiv.`, "auto-merge", taskId));
     } catch (error) {

@@ -26,7 +26,8 @@ export default defineConfig({
   workers: 1,
   fullyParallel: false,
   retries: 0,
-  reporter: [["list"]],
+  // In der CI zusätzlich `::error`-Annotationen mit dem Testnamen (Quelle der Wackler-Liste); lokal nur die Liste
+  reporter: process.env.GITHUB_ACTIONS === "true" ? [["list"], ["github"]] : [["list"]],
   globalSetup: "./e2e/global-setup.ts",
   use: {
     baseURL: `http://127.0.0.1:${WEB_PORT}`,
