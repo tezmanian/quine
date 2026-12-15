@@ -180,6 +180,12 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
       "Quine sammelt Ablehnungen, Review-Befunde, Änderungswünsche, CI-Ursachen und Abbrüche des Projekts und schlägt daraus Regeln als Pull Request für .quine/learnings.md vor (Entscheidung 0033, Baustein A). Freigegebene Regeln gehen als Daten in die Prompts; sie heben feste Regeln nie auf.",
   },
   {
+    id: "analyzer",
+    title: "Analyse (Vorschläge)",
+    description:
+      "Ein Analyzer-Plugin liest das Repo und schlägt Aufgaben mit Nachweisen vor (Entscheidung 0043, Baustein C). Standard: aus. Nur Modus clean-room (Beschreibungen, keine Code-Ausschnitte). Der Lauf startet nur von Hand; aus einem Vorschlag wird erst durch Bestätigen eines Menschen eine Aufgabe.",
+  },
+  {
     id: "owners",
     title: "Zuständigkeit (CODEOWNERS)",
     description:
@@ -1666,6 +1672,37 @@ export const REGISTRY: readonly SettingDef[] = [
       "An: Quine setzt den nativen Status des Tickets passend zur Aufgabe (Todo bei Planung und Freigabe, In progress beim Bau und bei Reparaturen, In review bei offenem Pull Request, Done nach dem Merge), nur vorwärts und nie, wenn ein Mensch das Ticket schon auf Done, Not planned oder Duplicate gesetzt hat. Abgelehnte und abgebrochene Aufgaben ändern den Status nicht. Fehlt die Funktion im Repo, bleibt es still aus. Aus (Standard): Quine fasst den Status nicht an.",
     section: "tickets",
     messages: { choice: "tickets.syncStatus muss on oder off sein" },
+  }),
+  boolSetting({
+    key: "analyzer.enabled",
+    scope: "project",
+    default: false,
+    label: "Analyse einschalten",
+    description:
+      "An: In diesem Projekt kann ein Mensch einen Analyse-Lauf starten. Ein Agent liest das Repo (nur lesend, ohne Zugangsdaten) mit dem MCP-Server des gewählten Analyzer-Plugins im Modus clean-room und schlägt Aufgaben mit Nachweisen vor; es entstehen nie automatisch Aufgaben. Aus (Standard): kein Analyse-Lauf.",
+    section: "analyzer",
+    messages: { bool: "analyzer.enabled muss true oder false sein" },
+  }),
+  intSetting({
+    key: "analyzer.maxProposals",
+    scope: "project",
+    min: 1,
+    max: 50,
+    default: 10,
+    label: "Höchstzahl der Vorschläge je Lauf",
+    description: "Mehr Vorschläge als diese Zahl nimmt der Server aus einem Lauf nicht an (die ersten zählen).",
+    unit: "count",
+    section: "analyzer",
+    messages: { int: "analyzer.maxProposals muss eine ganze Zahl sein", min: "analyzer.maxProposals muss mindestens 1 sein", max: "analyzer.maxProposals darf höchstens 50 sein" },
+  }),
+  stringSetting({
+    key: "analyzer.provider",
+    scope: "project",
+    default: "",
+    maxLength: 100,
+    label: "Analyzer-Plugin",
+    description: "Name des geladenen Plugins mit dem Erweiterungspunkt analyzer. Leer (Standard): keins, kein Analyse-Lauf.",
+    section: "analyzer",
   }),
   choiceSetting({
     key: "learning.mode",

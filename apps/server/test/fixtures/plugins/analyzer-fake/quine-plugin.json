@@ -1,0 +1,8 @@
+{
+  "name": "@quine/plugin-analyzer-fake",
+  "version": "0.1.0",
+  "extensionPoint": "analyzer",
+  "displayName": "Fake-Analyzer (Test)",
+  "permissions": { "network": [] },
+  "configSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+}

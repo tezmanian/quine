@@ -28,6 +28,7 @@ import { isSystemTask } from "./learning-system.js";
 import { type RunView } from "./views.js";
 import { sameSha } from "./build-info.js";
 import { mountAgents } from "./agents-api.js";
+import { mountAnalyzer } from "./analyzer-api.js";
 import { mountEvidence, mountEvidenceWorker } from "./evidence-api.js";
 import { mountMcp, mountMcpWorker } from "./mcp-api.js";
 import { MAX_EXTRA_REPOS, mainRepoId, ReposProblem } from "./project-repos.js";
@@ -729,6 +730,7 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
   // ---- Agenten (Entscheidung 0036, Baustein A)
   mountAgents(api, quine, actorOf);
   mountEvidence(api, quine, actorOf, { readBody, annotate });
+  mountAnalyzer(api, quine, actorOf, { annotate });
   mountMcp(api, quine, actorOf);
   // Weitere Repos des Projekts (Entscheidung 0039, Baustein A); nur Admin, die Web-UI folgt mit Baustein C
   api.get("/projects/:id/repos", async (c) => {

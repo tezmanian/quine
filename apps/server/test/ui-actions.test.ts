@@ -34,7 +34,7 @@ describe("UI-Aktionen aus ROUTE_ACCESS", () => {
         expect(me.requiredRoles[name]).toBe(ORDER[highest]);
       }
     }
-    const memberActions = ["createTask", "answerQuestions", "cancelTask", "retryTask", "startTask", "pauseTask", "archiveTask", "requestChanges"];
+    const memberActions = ["analyzeProject", "createTask", "decideProposal", "answerQuestions", "cancelTask", "retryTask", "startTask", "pauseTask", "archiveTask", "requestChanges"];
     const expected = { viewer: [], member: memberActions, maintainer: [...memberActions, "decidePlan", "ignoreDependency", "manageMembers", "configureNotifications", "viewAudit", "mergePullRequest"], admin: names };
     for (const role of ORDER) expect(names.filter((n) => uiActions(role).actions[n]).sort()).toEqual([...expected[role]].sort());
   });
