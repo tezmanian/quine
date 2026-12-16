@@ -83,6 +83,21 @@ describe("Automatisierung im Worker: Befehl in der Sandbox", () => {
     }
   });
 
+  it("gültiger JSON-Bericht mit Netzfehler-Wörtern im Advisory-Text ist ein normaler Lauf (kein Hinweis network)", async () => {
+    const report = JSON.stringify({ advisories: [{ title: "ECONNRESET handling: connection refused, failed to connect to host" }] });
+    const { s, runs } = await runAutomation({ lines: [report], code: 1 });
+    const [run] = await waitFor(async () => ((await runs()).length > 0 ? await runs() : undefined), 20000, "Lauf");
+    expect(run).toMatchObject({ status: "ok", exitCode: 1 });
+    expect(reported(s).find((b) => b.result.automation)?.result.automation?.hints).toEqual([]);
+  });
+
+  it("Netzfehler nur auf stdout ohne JSON → weiterhin Hinweis network", async () => {
+    const { s, runs } = await runAutomation({ lines: ["Error: connect ECONNRESET 1.2.3.4:443"], stderr: "", code: 1 });
+    const [run] = await waitFor(async () => ((await runs()).length > 0 ? await runs() : undefined), 20000, "Lauf");
+    expect(run).toMatchObject({ status: "not-run" });
+    expect(reported(s).find((b) => b.result.automation)?.result.automation?.hints).toEqual(["network"]);
+  });
+
   it("große Ausgabe wird am Worker gekürzt (Größenlimit) und im Server nochmals; ein Token verlässt den Worker nicht im Klartext", async () => {
     const chunk = "x".repeat(900);
     const lines = [`Fund ${ghToken()}`, ...Array.from({ length: 400 }, () => chunk)];

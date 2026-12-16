@@ -60,6 +60,17 @@ export interface RunAutomationOptions {
  * das Ende von stderr (damit eine Fehlermeldung nicht verloren geht). Wird der Lauf von außen beendet, ist `aborted` wahr und es gibt
  * kein Ergebnis zu melden.
  */
+function isValidJson(text: string): boolean {
+  const t = text.trim();
+  if (t === "") return false;
+  try {
+    JSON.parse(t);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function runAutomationCommand(ws: Pick<Workspace, "spawn">, command: string, timeoutMs: number, options: RunAutomationOptions = {}): Promise<AutomationRaw & { aborted: boolean }> {
   const scrub = options.scrub ?? ((t: string) => t);
   const started = Date.now();
@@ -107,8 +118,11 @@ export async function runAutomationCommand(ws: Pick<Workspace, "spawn">, command
     if (code === 124) timedOut = true;
     const hints: AutomationHint[] = [];
     if (timedOut) hints.push("timeout");
-    // Ein nicht erreichbares Netz oder eine nicht erreichbare Datenbank des Werkzeugs: nie „keine Befunde“
-    if (code !== 0 && looksLikeNetworkFailure(`${output}\n${stderr}`)) hints.push("network");
+    // Ein nicht erreichbares Netz oder eine nicht erreichbare Datenbank des Werkzeugs: nie „keine Befunde“.
+    // Audit-Werkzeuge enden bei Befunden mit Exit-Code ≠ 0 und ihre Berichtstexte sind Fremdtext, kein Netzsignal:
+    // geprüft wird nur stderr und stdout nur, wenn es kein gültiger JSON-Bericht ist.
+    const stdout = parts.join("\n");
+    if (code !== 0 && (looksLikeNetworkFailure(stderr) || (!isValidJson(stdout) && looksLikeNetworkFailure(stdout)))) hints.push("network");
     return { output, exitCode: timedOut || aborted ? null : code, durationMs: Date.now() - started, hints, truncated, aborted };
   } finally {
     clearTimeout(timer);
