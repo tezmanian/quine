@@ -74,6 +74,15 @@ describe("Automatisierung im Worker: Befehl in der Sandbox", () => {
     expect(reported(s).find((b) => b.result.automation)?.result.automation?.hints).toEqual(["network"]);
   });
 
+  it("Netzfehler ohne registry.-Host (Packagist, osv) → 'nicht ausgeführt' mit Hinweis network", async () => {
+    for (const stderr of ["curl error 6 while downloading https://repo.packagist.org/packages.json: Could not resolve host: repo.packagist.org", 'Post "https://api.osv.dev/v1/query": dial tcp: lookup api.osv.dev: no such host']) {
+      const { s, runs } = await runAutomation({ lines: [], stderr, code: 1 });
+      const [run] = await waitFor(async () => ((await runs()).length > 0 ? await runs() : undefined), 20000, "Lauf");
+      expect(run).toMatchObject({ status: "not-run" });
+      expect(reported(s).find((b) => b.result.automation)?.result.automation?.hints).toEqual(["network"]);
+    }
+  });
+
   it("große Ausgabe wird am Worker gekürzt (Größenlimit) und im Server nochmals; ein Token verlässt den Worker nicht im Klartext", async () => {
     const chunk = "x".repeat(900);
     const lines = [`Fund ${ghToken()}`, ...Array.from({ length: 400 }, () => chunk)];

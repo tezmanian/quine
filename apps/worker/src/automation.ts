@@ -16,7 +16,25 @@ const KILL_GRACE_MS = 10_000;
 const MAX_LIVE_LINES = 50;
 const MAX_LINE_CHARS = 300;
 
-export type AutomationHint = "timeout" | "network";
+/** Allgemeine Netzfehler beliebiger Werkzeuge und Hosts (npm, Packagist, osv, …), nicht nur `registry.`-Hosts */
+const NETWORK_PATTERNS = [
+  /\b(?:ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ENETUNREACH|EHOSTUNREACH|ETIMEDOUT)\b/,
+  /could not resolve host/i,
+  /could not resolve hostname/i,
+  /temporary failure in name resolution/i,
+  /name or service not known/i,
+  /network is unreachable/i,
+  /no route to host/i,
+  /connection refused/i,
+  /failed to connect to/i,
+  /curl error 6\b/i,
+  /dial tcp[^\n]*(?:lookup|connection refused|i\/o timeout|unreachable)/i,
+  /no such host/i,
+];
+
+export const looksLikeNetworkFailure = (text: string): boolean => looksLikeRegistryFailure(text) || NETWORK_PATTERNS.some((re) => re.test(text));
+
+export type AutomationHint ="timeout" | "network";
 
 /** Das Ergebnis, wie es an den Server geht (Feld `automation` von `complete`) */
 export interface AutomationRaw {
@@ -90,7 +108,7 @@ export async function runAutomationCommand(ws: Pick<Workspace, "spawn">, command
     const hints: AutomationHint[] = [];
     if (timedOut) hints.push("timeout");
     // Ein nicht erreichbares Netz oder eine nicht erreichbare Datenbank des Werkzeugs: nie „keine Befunde“
-    if (code !== 0 && looksLikeRegistryFailure(`${output}\n${stderr}`)) hints.push("network");
+    if (code !== 0 && looksLikeNetworkFailure(`${output}\n${stderr}`)) hints.push("network");
     return { output, exitCode: timedOut || aborted ? null : code, durationMs: Date.now() - started, hints, truncated, aborted };
   } finally {
     clearTimeout(timer);
