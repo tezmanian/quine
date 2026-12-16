@@ -14,7 +14,7 @@ import type { GitBufferRunner } from "./patch.js";
 import { DEFAULT_PREVIEW } from "./preview.js";
 
 export interface WorkerDeps {
-  api: Pick<ServerApi, "claim" | "events" | "heartbeat" | "complete" | "fail" | "patch"> & Partial<Pick<ServerApi, "reportSkills" | "fetchSkill">>;
+  api: Pick<ServerApi, "claim" | "events" | "heartbeat" | "complete" | "fail" | "patch"> & Partial<Pick<ServerApi, "reportSkills" | "returnAgentSecret" | "fetchSkill">>;
   /** Standard-Agent (`QUINE_AGENT_PLUGIN`): für Jobs ohne Angabe des Agent-Plugins */
   agent: AgentAdapter;
   /**
@@ -24,6 +24,10 @@ export interface WorkerDeps {
   agents?: ReadonlyMap<string, AgentAdapter>;
   /** Netz-Freigabe je Adapter (Plugin-Rechte + Zusatz des Betreibers); ohne Eintrag gilt `networkAllow` */
   networkAllowByAgent?: ReadonlyMap<string, readonly string[]>;
+  /** Namen aus `permissions.secrets` je Adapter: nur sie übernimmt ein Job aus `claim.agentSecrets` (Entscheidung 0048); ohne Eintrag wird nichts übernommen */
+  agentSecretNamesByAgent?: ReadonlyMap<string, readonly string[]>;
+  /** Wiederholungen der Rückgabe erneuerter Agent-Zugangsdaten (Tests) */
+  agentSecretReturn?: import("./agent-secrets.js").ReturnOptions;
   sandbox: SandboxProvider;
   config: Pick<WorkerConfig, "concurrency" | "pollMs" | "pollMaxMs" | "eventRetries" | "eventRetryDelayMs" | "heartbeatMs" | "model" | "effort" | "gitAuthorName" | "gitAuthorEmail" | "patchMaxBytes"> & Partial<Pick<WorkerConfig, "dataDir" | "orphanSweepMs" | "minFreePercent" | "sandboxWorkDir" | "artifactMaxBytes">>;
   scm: ScmProvider;
@@ -239,7 +243,7 @@ export class Worker {
     }
     let run: JobRun;
     try {
-      run = new JobRun({ ...this.deps, networkAllow: this.deps.networkAllowByAgent?.get(adapter.id) ?? this.deps.networkAllow, agent: adapter, sandboxes: this.sandboxes, timeoutMs: () => this.settings.timeoutMs, snapshotIntervalMs: () => this.settings.snapshotIntervalMs(claimed.claim.project.id), patternMode: () => this.settings.secretPatternMode(claimed.claim.project.id), checks: () => this.settings.checks(claimed.claim.project.id), setup: () => this.settings.setup(claimed.claim.project.id), reviewTests: () => this.settings.reviewTests(claimed.claim.project.id), prompts: () => this.settings.prompts(claimed.claim.project.id), skills: () => this.settings.skills(claimed.claim.project.id), skillInvoke: () => this.settings.skillInvoke?.(claimed.claim.project.id) ?? DEFAULT_SKILL_INVOKE, skillPaths: () => this.settings.skillPaths?.(claimed.claim.project.id) ?? [...DEFAULT_SKILLS_PATHS], artifactGlobs: () => this.settings.artifactGlobs?.(claimed.claim.project.id) ?? { globs: [] }, preview: () => this.settings.preview?.(claimed.claim.project.id) ?? DEFAULT_PREVIEW, quality: () => this.settings.quality?.(claimed.claim.project.id) ?? DEFAULT_QUALITY, ...(this.deps.config.sandboxWorkDir === undefined ? {} : { extraReposDir: this.deps.config.sandboxWorkDir }) }, claimed);
+      run = new JobRun({ ...this.deps, networkAllow: this.deps.networkAllowByAgent?.get(adapter.id) ?? this.deps.networkAllow, agent: adapter, agentSecretNames: this.deps.agentSecretNamesByAgent?.get(adapter.id) ?? [], sandboxes: this.sandboxes, timeoutMs: () => this.settings.timeoutMs, snapshotIntervalMs: () => this.settings.snapshotIntervalMs(claimed.claim.project.id), patternMode: () => this.settings.secretPatternMode(claimed.claim.project.id), checks: () => this.settings.checks(claimed.claim.project.id), setup: () => this.settings.setup(claimed.claim.project.id), reviewTests: () => this.settings.reviewTests(claimed.claim.project.id), prompts: () => this.settings.prompts(claimed.claim.project.id), skills: () => this.settings.skills(claimed.claim.project.id), skillInvoke: () => this.settings.skillInvoke?.(claimed.claim.project.id) ?? DEFAULT_SKILL_INVOKE, skillPaths: () => this.settings.skillPaths?.(claimed.claim.project.id) ?? [...DEFAULT_SKILLS_PATHS], artifactGlobs: () => this.settings.artifactGlobs?.(claimed.claim.project.id) ?? { globs: [] }, preview: () => this.settings.preview?.(claimed.claim.project.id) ?? DEFAULT_PREVIEW, quality: () => this.settings.quality?.(claimed.claim.project.id) ?? DEFAULT_QUALITY, ...(this.deps.config.sandboxWorkDir === undefined ? {} : { extraReposDir: this.deps.config.sandboxWorkDir }) }, claimed);
     } catch (error) {
       this.deps.log.error("Job nicht startbar", { jobId: job.id, message: error instanceof Error ? error.message : String(error) });
       return;

@@ -183,6 +183,28 @@ export interface AnswererInfo {
   history: ClarificationRound[];
 }
 
+/** Ein vom Server ausgegebener Wert der Agent-Zugangsdaten (Entscheidung 0048); Spiegel von `AgentSecretGrant` des Servers. Der Wert steht nur hier, nie loggen. */
+export interface AgentSecretGrant {
+  name: string;
+  value: string;
+  version: number;
+  scope: "project" | "global";
+  rotating: boolean;
+}
+
+/** Name und Grund eines nicht ausgegebenen Werts (nie ein Wert) */
+export interface AgentSecretSkipped {
+  name: string;
+  reason: "transport" | "busy" | "vault";
+}
+
+/** Antwort `POST /worker/jobs/:id/agent-secret`: übernommen oder mit Grund nicht übernommen */
+export interface AgentSecretReturnReply {
+  applied: boolean;
+  version?: number;
+  reason?: string;
+}
+
 export interface ClaimResponse {
   job: Job;
   run: Run;
@@ -223,6 +245,10 @@ export interface ClaimResponse {
   learning?: { mode: "off" | "suggest" | "use-only" };
   /** Wirksames `owners.mode` des Projekts (Zuständigkeit aus CODEOWNERS); fehlt bei älteren Servern (dann wie `off`: CODEOWNERS wird nicht gelesen und nichts gemeldet) */
   owners?: { mode: "off" | "info" | "route" };
+  /** Nur mit eingeschaltetem `agentSecrets.enabled`, Fähigkeit `agent-secrets` und sicherem Transport (Entscheidung 0048): Zugangsdaten des Agenten dieses Jobs aus dem Tresor; nur im Speicher halten, nie loggen. Ältere Server liefern es nicht. */
+  agentSecrets?: AgentSecretGrant[];
+  /** Namen (nie Werte), die nicht ausgegeben wurden (Transport, belegt, Tresorfehler); der Worker nimmt dann `.env` */
+  agentSecretsSkipped?: AgentSecretSkipped[];
   /** Wirksames `ci.allowChanges` des Projekts (Entscheidung 0045); fehlt bei älteren Servern (dann wie `off`: CI-Dateien werden zurückgehalten, fail closed) */
   ci?: { allowChanges: "off" | "on" };
   /** Nur bei build-Jobs ohne `fix` mit `build.planCheck` = on: Der Worker gleicht den Plan vor dem Push ab und meldet `result.planCheck`; ältere Server liefern es nicht (dann kein Abgleich, kein Ergebnisfeld) */
@@ -403,8 +429,8 @@ export function isTransient(error: unknown): boolean {
  * Die Worker-API des Servers (`/worker/*`). Der Worker hat keinen Datenbankzugang, das ist sein einziger Weg
  * zum Server. Das Token steht nur im Header, nie in URLs, Fehlermeldungen oder Logs.
  */
-/** Fähigkeiten dieses Workers (Header `x-quine-capabilities` beim claim): `ci-hold` = hält Änderungen an CI-Dateien zurück (Entscheidung 0045) */
-export const WORKER_CAPABILITIES = ["ci-hold"] as const;
+/** Fähigkeiten dieses Workers (Header `x-quine-capabilities` beim claim): `agent-secrets` = versteht `agentSecrets` im Claim (Entscheidung 0048), `ci-hold` = hält Änderungen an CI-Dateien zurück (Entscheidung 0045) */
+export const WORKER_CAPABILITIES = ["agent-secrets", "ci-hold"] as const;
 
 export class ServerApi {
   private readonly fetchImpl: typeof fetch;
@@ -454,6 +480,16 @@ export class ServerApi {
     return ((res.json ?? {}) as { servers?: ResolvedMcpServer[] }).servers ?? [];
   }
 
+  /**
+   * Gibt den erneuerten Agent-Wert (Codex `auth.json`) einmal je Job zurück (`POST /worker/jobs/:id/agent-secret`, Entscheidung 0048).
+   * `version` ist die Version aus dem Claim. Der Wert steht nur im Body, nie in Fehlertext oder Log; `applied: false` nennt den Grund
+   * (`stale`, `unchanged`). Ein Fehler (`HttpError`, `NetworkError`) trägt nie den Wert.
+   */
+  async returnAgentSecret(jobId: string, lockToken: string, body: { name: string; value: string; version: number }): Promise<AgentSecretReturnReply> {
+    const res = await this.request("POST", `/worker/jobs/${encodeURIComponent(jobId)}/agent-secret`, body, { "x-quine-lock-token": lockToken });
+    return (res.json ?? { applied: false }) as AgentSecretReturnReply;
+  }
+
   /** Test-Konto der Vorschau aus dem Tresor des Projekts (`preview.loginSecret`); `undefined`, wenn keins eingestellt ist. Nie loggen. */
   async previewLogin(jobId: string, lockToken: string): Promise<{ value: string } | undefined> {
     const res = await this.request("POST", `/worker/jobs/${encodeURIComponent(jobId)}/preview-login`, { lockToken });
@@ -498,8 +534,8 @@ export class ServerApi {
    * Meldet die wirksamen Werte dieses Workers und holt die in der UI gesetzten Einstellungen
    * (`POST /worker/settings`, Entscheidung 0019 B). `null` = in der UI nicht gesetzt.
    */
-  async settings(workerId: string, effective: SettingsEffective, jobs?: RunningJobInfo[], sandboxNet?: NetCheckResult, extra: { disk?: DiskReport; host?: HostReport; sandboxCleanup?: SweepStats; buildSha?: string } = {}): Promise<SettingsReply> {
-    const res = await this.request("POST", "/worker/settings", { workerId, effective, ...(jobs ? { jobs } : {}), ...(sandboxNet ? { sandboxNet } : {}), ...(extra.disk ? { disk: extra.disk } : {}), ...(extra.host ? { host: extra.host } : {}), ...(extra.sandboxCleanup ? { sandboxCleanup: extra.sandboxCleanup } : {}), ...(extra.buildSha ? { buildSha: extra.buildSha } : {}) });
+  async settings(workerId: string, effective: SettingsEffective, jobs?: RunningJobInfo[], sandboxNet?: NetCheckResult, extra: { disk?: DiskReport; host?: HostReport; sandboxCleanup?: SweepStats; buildSha?: string; agentSecretsEnv?: string[] } = {}): Promise<SettingsReply> {
+    const res = await this.request("POST", "/worker/settings", { workerId, effective, ...(jobs ? { jobs } : {}), ...(sandboxNet ? { sandboxNet } : {}), ...(extra.disk ? { disk: extra.disk } : {}), ...(extra.host ? { host: extra.host } : {}), ...(extra.sandboxCleanup ? { sandboxCleanup: extra.sandboxCleanup } : {}), ...(extra.buildSha ? { buildSha: extra.buildSha } : {}), ...(extra.agentSecretsEnv ? { agentSecretsEnv: extra.agentSecretsEnv } : {}) });
     return (res.json ?? {}) as SettingsReply;
   }
 

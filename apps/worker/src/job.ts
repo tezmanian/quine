@@ -1,4 +1,5 @@
 import type { AgentAdapter, AgentEvent, AgentTask, Logger, SandboxProvider, ScmProvider, Workspace } from "@quine/plugin-sdk";
+import { AgentCredentials, returnRefreshed, type AgentCredentialsView, type ReturnOptions } from "./agent-secrets.js";
 import { describeAgent, describeAgentOptions, effectiveAgentOptions, subagentLimit } from "./agent-options.js";
 import { DESTROY_RETRY_MS, destroyWithRetry, type SandboxRegistry } from "./janitor.js";
 import { HttpError, isTransient, type RepoPush, type ActiveRuleInfo, type ClaimResponse, type ClaimResult, type CompleteResult, type RunningJobInfo, type ServerApi } from "./api.js";
@@ -54,7 +55,7 @@ class BaselineRestoreError extends Error {
 }
 
 export interface JobDeps {
-  api: Pick<ServerApi, "events" | "heartbeat" | "complete" | "fail" | "patch"> & Partial<Pick<ServerApi, "reportSkills" | "mcpServers" | "fetchSkill" | "artifacts" | "previewLogin" | "previewImages" | "scorecard">>;
+  api: Pick<ServerApi, "events" | "heartbeat" | "complete" | "fail" | "patch"> & Partial<Pick<ServerApi, "reportSkills" | "returnAgentSecret" | "mcpServers" | "fetchSkill" | "artifacts" | "previewLogin" | "previewImages" | "scorecard">>;
   agent: AgentAdapter;
   sandbox: SandboxProvider;
   config: Pick<WorkerConfig, "eventRetries" | "eventRetryDelayMs" | "heartbeatMs" | "model" | "effort" | "gitAuthorName" | "gitAuthorEmail" | "patchMaxBytes"> & Partial<Pick<WorkerConfig, "artifactMaxBytes">>;
@@ -67,6 +68,10 @@ export interface JobDeps {
    * und Patch verhindern ihn. Siehe `buildKnownSecrets`.
    */
   knownSecrets?: readonly NamedSecret[];
+  /** Namen aus `permissions.secrets` des Agent-Plugins dieses Jobs: nur diese Namen aus `claim.agentSecrets` gehen an den Agent (Entscheidung 0048) */
+  agentSecretNames?: readonly string[];
+  /** Wiederholungen der Rückgabe erneuerter Agent-Zugangsdaten (Tests: ohne Wartezeit) */
+  agentSecretReturn?: ReturnOptions;
   /** Austauschbar für Tests */
   git?: GitRunner;
   /** Austauschbar für Tests (Byte-genaue Ausgabe: Diffs von Patch und Sicherung) */
@@ -222,6 +227,8 @@ export class JobRun {
   /** Host-Klone der weiteren Repos: Repo-ID → Ordner; `extraRoot` ist ihr gemeinsamer Ordner (wird am Ende gelöscht) */
   private readonly extraClones = new Map<string, string>();
   private extraRoot: string | undefined;
+  /** Agent-Zugangsdaten aus dem Tresor (Entscheidung 0048): nur im Speicher, nur für den Agent-Prozess; wird am Jobende verworfen */
+  private credentials: AgentCredentials | undefined;
   /** Hinweise zu weiteren Repos für den Text der PRs */
   private repoWarnings: string[] = [];
   /** Push-Ziele der weiteren Repos (Baustein B): URL, Anmeldung und Startstand je Repo; jedes Repo wird mit dem Zugang seines SCM-Eintrags gepusht */
@@ -345,6 +352,7 @@ export class JobRun {
       // Zugangsdaten für Git: nur für den Klon auf dem Host (gitEnv) und später den Push; nie in den Container.
       this.auth = (await this.deps.scm.gitAuth(project.repoUrl)).env;
       await this.prepareMcp();
+      this.prepareAgentSecrets();
       const claimRepos = this.result.claim.repos;
       this.repos = isMultiRepo(claimRepos) ? claimRepos : undefined;
       if (this.repos && !supportsMultiRepoMounts(sandbox)) {
@@ -448,6 +456,7 @@ export class JobRun {
 
     this.clearTimeoutTimer();
     await this.snapshotter?.stop(); // wartet auf eine laufende Sicherung; danach läuft kein Git-Befehl des Timers mehr
+    await this.returnAgentSecrets(); // nach dem letzten Agent-Lauf, vor complete/fail (danach gibt der Server die Sperre frei)
     let outcome: JobOutcome;
     try {
       await this.saveArtifacts(ws); // nach den Prüfungen, auch bei gescheitertem Lauf; ändert das Ergebnis nie
@@ -457,6 +466,7 @@ export class JobRun {
       log.error("Ergebnis des Laufs konnte nicht verarbeitet werden", { runId: run.id, message: firstLine(describeError(error)) });
       outcome = { kind: "unreported", error: describeError(error) };
     } finally {
+      this.credentials?.dispose();
       this.heartbeat.stop();
       if (this.extraRoot !== undefined) await rm(this.extraRoot, { recursive: true, force: true }).catch(() => undefined);
       if (!agentFinished) await agent.cancel(run.id).catch(() => undefined);
@@ -737,13 +747,16 @@ export class JobRun {
     if (agentLine !== undefined) this.sender.push({ type: "message", text: agentLine });
     // Lokale Erweiterung von AgentTask (das SDK bleibt unverändert, inbox/2026-12-11-subagents-sdk.md); Plugins ohne Kenntnis ignorieren das Feld
     const subagentMax = subagentLimit(this.result.claim.agentOptions);
-    const task: AgentTask & { subagents?: { max: number } } = {
+    const credentials = this.credentials?.view();
+    const task: AgentTask & { subagents?: { max: number }; credentials?: AgentCredentialsView } = {
       runId: run.id,
       phase: run.phase,
       prompt,
       mcpServers: this.mcp.task,
       ...(skills === undefined ? {} : { skills }),
       ...(subagentMax === undefined ? {} : { subagents: { max: subagentMax } }),
+      // Agent-Zugangsdaten: nur im Task-Objekt für das Plugin (nicht aufzählbar), nie in Prompt, Ereignissen oder Dateien (Entscheidung 0048)
+      ...(credentials === undefined ? {} : { credentials }),
       ...options,
     };
     const events = agent.run(
@@ -1946,7 +1959,7 @@ export class JobRun {
 
   /** Alle bekannten Secrets dieses Jobs: die des Workers plus die Zugangsdaten aus `gitAuth` (Namen = Namen der Umgebungsvariablen). */
   private allSecrets(): NamedSecret[] {
-    return mergeSecrets(authSecrets(this.auth), ...this.extraAuth.map((a) => authSecrets(a)), this.deps.knownSecrets ?? [], this.mcp.secrets, this.previewSecrets);
+    return mergeSecrets(authSecrets(this.auth), ...this.extraAuth.map((a) => authSecrets(a)), this.deps.knownSecrets ?? [], this.mcp.secrets, this.previewSecrets, this.credentials?.known() ?? []);
   }
 
   /** Allowlist dieses Laufs: nur Einträge, die die Sandbox annimmt */
@@ -1984,6 +1997,51 @@ export class JobRun {
       for (const text of describeSkipped(allowlistWithSkipped(this.deps.networkAllow, servers).skipped)) this.sender.push({ type: "message", text });
     } catch (error) {
       this.sender.push({ type: "message", text: `MCP-Server nicht verfügbar, der Lauf geht ohne sie weiter: ${firstLine(this.scrub(describeError(error)), 200)}` });
+    }
+  }
+
+  /**
+   * Übernimmt die Agent-Zugangsdaten aus dem Claim (Entscheidung 0048): nur Namen, die das Agent-Plugin deklariert; sie gelten samt
+   * Einzelwerten aus JSON als bekannte Secrets. Das Ticket-Log nennt nur Namen und Quelle bzw. den Grund, nie einen Wert.
+   * Wurde etwas nicht ausgegeben (Transport, belegt, Tresorfehler), nimmt der Worker `.env`.
+   */
+  private prepareAgentSecrets(): void {
+    const { agentSecrets, agentSecretsSkipped } = this.result.claim;
+    if ((agentSecrets ?? []).length === 0 && (agentSecretsSkipped ?? []).length === 0) return;
+    const credentials = new AgentCredentials(this.deps.agentSecretNames);
+    this.credentials = credentials;
+    const { adopted, ignored } = credentials.adopt(agentSecrets ?? []);
+    const name = (n: string): string => n.replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 60);
+    for (const a of adopted) this.sender.push({ type: "message", text: `Zugangsdaten des Agenten: ${name(a.name)} kommt aus dem Tresor (${a.scope === "project" ? "Projekt" : "global"}), nicht aus .env` });
+    if (ignored.length > 0) this.sender.push({ type: "message", text: `Zugangsdaten des Agenten: ${ignored.map(name).join(", ")} nicht übernommen (vom Agent-Plugin nicht deklariert); der Worker nimmt .env` });
+    const reasons = { transport: "unsicherer Transport, nur https oder Loopback bzw. Compose-Netz", busy: "bereits von einem anderen Job belegt", vault: "Fehler im Tresor" } as const;
+    for (const s of agentSecretsSkipped ?? []) this.sender.push({ type: "message", text: `Zugangsdaten des Agenten: ${name(s.name)} nicht aus dem Tresor übernommen (${reasons[s.reason] ?? "unbekannter Grund"}); der Worker nimmt .env` });
+  }
+
+  /**
+   * Gibt erneuerte Agent-Zugangsdaten (Codex `auth.json`) einmal je Job an den Server zurück, nur bei Änderung gegenüber dem Ausgangswert;
+   * nach dem letzten Agent-Lauf (auch nach Fehler, Abbruch und Limit), solange die Sperre gilt. Mit Wiederholungen im Speicher; bei
+   * endgültigem Fehler steht ein Hinweis im Ticket-Log (`codex login` neu setzen). Nie ein Wert in Log oder Meldung. Wirft nie.
+   */
+  private async returnAgentSecrets(): Promise<void> {
+    const credentials = this.credentials;
+    const api = this.deps.api;
+    if (credentials === undefined || credentials.changed().length === 0 || api.returnAgentSecret === undefined) return;
+    if (this.cancelReason === "lock-lost") return; // der Server würde ablehnen; der Tresor-Wert bleibt, wie er war
+    const jobId = this.result.claim.job.id;
+    try {
+      const outcomes = await returnRefreshed(credentials, (body) => api.returnAgentSecret!(jobId, this.lockToken, body), { ...(this.deps.sleep ? { sleep: (ms: number) => this.deps.sleep!(ms) } : {}), ...this.deps.agentSecretReturn });
+      for (const o of outcomes) {
+        if (o.status === "applied") this.sender.push({ type: "message", text: `Zugangsdaten des Agenten: ${o.name} wurde erneuert und im Tresor aktualisiert` });
+        else if (o.status === "stale") this.sender.push({ type: "message", text: `Zugangsdaten des Agenten: ${o.name} wurde nicht zurückgegeben, ein anderer Job hat einen neueren Stand gespeichert` });
+        else if (o.status === "unchanged") this.sender.push({ type: "message", text: `Zugangsdaten des Agenten: ${o.name} unverändert, keine Aktualisierung nötig` });
+        else {
+          this.deps.log.warn("Erneuerte Zugangsdaten des Agenten konnten nicht zurückgegeben werden", { runId: this.runId, name: o.name, reason: o.reason });
+          this.sender.push({ type: "message", text: `Zugangsdaten des Agenten: ${o.name} wurde vom Agenten erneuert, die Rückgabe an den Server ist fehlgeschlagen (${o.reason}). Der Tresor-Wert ist wahrscheinlich nicht mehr gültig: bitte \`codex login\` ausführen und den Wert in der Web-UI neu setzen` });
+        }
+      }
+    } catch (error) {
+      this.deps.log.warn("Rückgabe der Zugangsdaten des Agenten fehlgeschlagen", { runId: this.runId, message: this.scrub(firstLine(describeError(error))) });
     }
   }
 
