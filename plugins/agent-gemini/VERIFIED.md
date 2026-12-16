@@ -34,3 +34,7 @@ Feste Liste `gemini-2.5-pro`, `gemini-2.5-flash`, `gemini-2.5-flash-lite` (`SUGG
 2. Anmelden (Konto) und `~/.gemini/oauth_creds.json` als `GEMINI_OAUTH_CREDS_JSON` ablegen; klären, ob die Anmeldung in einer frischen Sandbox ohne Browser trägt und ob die CLI das Token erneuert (und ob das Original danach noch gilt). Sonst `GEMINI_API_KEY`.
 3. `pnpm -r build && pnpm --filter @quine/plugin-agent-gemini try-run --report bericht.md` (Docker, Internet, `gemini` im Sandbox-Image).
 4. Ergebnis hier eintragen: echter Stream (als Fixtures aufnehmen, nachgebaute ersetzen), Form von `tool_use`/`tool_result`/`result`, Quota-Wortlaut, Schlüsselnamen der `settings.json`, benötigte Hosts, ob `-p` mit stdin den Prompt wie angenommen übernimmt, MCP über `settings.json`.
+
+## Laden im Worker
+
+Belegt (Test `apps/worker/test/multi-agent.test.ts` mit Fake-Plugin, `plugin.test.ts`): Schlüssel allein, Konto allein und beide laden das Plugin, ohne beide nicht; `detect()` meldet `apikey` bzw. `subscription`.

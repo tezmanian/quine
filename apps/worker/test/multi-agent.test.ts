@@ -53,6 +53,20 @@ describe("Start: weitere Agent-Plugins", () => {
     expect(p.skipped).not.toContain("@quine/plugin-agent-second");
   });
 
+  it("alternative Secrets: jedes allein genügt, beide ebenfalls, keines lädt nicht", async () => {
+    const wert = ["alt", "wert", "xyz"].join("-"); // nur zur Laufzeit zusammengesetzt
+    for (const [env, geladen] of [
+      [{ SECOND_AGENT_ALT: wert }, true],
+      [{ SECOND_AGENT_TOKEN: wert }, true],
+      [{ SECOND_AGENT_TOKEN: wert, SECOND_AGENT_ALT: wert }, true],
+      [{ SECOND_AGENT_ALT: "" }, false],
+    ] as const) {
+      resetFakes();
+      const p = await prep({ ...baseEnv(tempDir()), ...env });
+      expect([...p.agents.keys()].includes("second-agent")).toBe(geladen);
+    }
+  });
+
   it("Image-Version wird je Plugin geprüft: falsche imageVersion des zweiten Plugins stoppt den Start und nennt dessen CLI", async () => {
     resetFakes();
     const dir = tempDir();

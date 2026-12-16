@@ -49,6 +49,13 @@ describe("Laden über den Plugin-Host", () => {
     expect(await (await load({})).detect()).toEqual({ installed: false, auth: "none" });
   });
 
+  it("jeder Anmeldeweg trägt allein; mit beiden gilt das Konto", async () => {
+    const creds = "{}";
+    expect((await (await load({ GEMINI_OAUTH_CREDS_JSON: creds })).detect()).auth).toBe("subscription");
+    expect((await (await load({ GEMINI_API_KEY: "k" })).detect()).auth).toBe("apikey");
+    expect((await (await load({ GEMINI_API_KEY: "k", GEMINI_OAUTH_CREDS_JSON: creds })).detect()).auth).toBe("subscription");
+  });
+
   it("andere Secrets bleiben unsichtbar", async () => {
     const a = await load({ CODEX_AUTH_JSON: "x", CLAUDE_CODE_OAUTH_TOKEN: "x" });
     expect((await a.detect()).installed).toBe(false);

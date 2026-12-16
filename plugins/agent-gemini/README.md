@@ -27,3 +27,7 @@ Manifest: `generativelanguage.googleapis.com`, `cloudcode-pa.googleapis.com`, `o
 ## Konfiguration
 
 `imageVersion` (Standard 0.20.0, **Annahme**), `timeoutMs` (harte Obergrenze, Standard 4 h).
+
+## Laden im Worker
+
+Der Worker lädt das Plugin, sobald **mindestens eines** der beiden Secrets (`GEMINI_OAUTH_CREDS_JSON`, `GEMINI_API_KEY`) gesetzt ist; jeder Weg trägt allein, mit beiden gilt das Konto. Ohne beide wird es nicht geladen.
