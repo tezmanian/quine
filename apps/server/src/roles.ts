@@ -235,6 +235,8 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   "DELETE /api/agent-secrets/:name": "settings.manage",
   "PUT /api/projects/:id/agent-secrets/:name": "settings.manage",
   "DELETE /api/projects/:id/agent-secrets/:name": "settings.manage",
+  "POST /api/agent-secrets/:name/test": "settings.manage",
+  "POST /api/projects/:id/agent-secrets/:name/test": "settings.manage",
   "GET /api/secrets": "settings.manage",
   "PUT /api/secrets/:scope/:name": "settings.manage",
   "DELETE /api/secrets/:scope/:name": "settings.manage",
@@ -447,6 +449,8 @@ export const UI_ACTIONS = {
     "DELETE /api/agent-secrets/:name",
     "PUT /api/projects/:id/agent-secrets/:name",
     "DELETE /api/projects/:id/agent-secrets/:name",
+    "POST /api/agent-secrets/:name/test",
+    "POST /api/projects/:id/agent-secrets/:name/test",
   ],
   configureMcp: [
     "PUT /api/secrets/:scope/:name",

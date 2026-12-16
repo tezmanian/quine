@@ -436,6 +436,8 @@ export const AUDIT_ACTIONS: Readonly<Record<string, string>> = {
   "DELETE /api/agent-secrets/:name": "agent_secret.delete",
   "PUT /api/projects/:id/agent-secrets/:name": "agent_secret.set",
   "DELETE /api/projects/:id/agent-secrets/:name": "agent_secret.delete",
+  "POST /api/agent-secrets/:name/test": "agent_secret.test",
+  "POST /api/projects/:id/agent-secrets/:name/test": "agent_secret.test",
   "PUT /api/secrets/:scope/:name": "secret.write",
   "DELETE /api/secrets/:scope/:name": "secret.delete",
   "PUT /api/mcp-templates/:tid": "mcp.template-write",
