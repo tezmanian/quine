@@ -11,6 +11,11 @@ import { startQuine, type Quine } from "../src/quine.js";
 import { tempDir } from "./helpers.js";
 
 const allFixtures = resolve(dirname(fileURLToPath(import.meta.url)), "fixtures", "plugins");
+function expectedPlugins(): string[] {
+  const file = resolve(dirname(fileURLToPath(import.meta.url)), "fixtures", "startup-plugins.txt");
+  return readFileSync(file, "utf8").split("\n").map((l) => l.trim()).filter((l) => l !== "");
+}
+
 // Das Fake-Auth-Plugin braucht ein Storage-Plugin mit auth (das Fake-Storage hat keins): Diese Tests laden es nicht, auth.test.ts schon.
 const fixtures = mkdtempSync(join(tmpdir(), "quine-startup-fixtures-"));
 cpSync(allFixtures, fixtures, { recursive: true, filter: (src) => !src.includes("auth-fake") });
@@ -114,7 +119,8 @@ describe("Start mit Test-Plugins", () => {
     expect(by["@quine/plugin-chat-fake-matrix"]).toMatchObject({ status: "loaded", extensionPoint: "trigger" });
     expect(by["@quine/plugin-scm-gitea"]).toMatchObject({ status: "loaded" }); // Attrappe für den Verbindungstest (fixtures/plugins/gitea-check)
     expect(by["@quine/plugin-analyzer-fake"]).toMatchObject({ status: "loaded", extensionPoint: "analyzer" });
-    expect(list).toHaveLength(13);
+    // Wer eine Fixture unter test/fixtures/plugins/ ergänzt, trägt den Namen in test/fixtures/startup-plugins.txt ein.
+    expect(list.map((p) => p.name).sort()).toEqual(expectedPlugins());
   });
 
   it("Secrets: Umgebung und <QUINE_DATA_DIR>/.env, nur freigegebene, nie in Logs oder API", async () => {

@@ -6,6 +6,11 @@ import { prepareSkills } from "./skills.js";
 import { StreamTranslator } from "./translate.js";
 
 export const TOKEN_SECRET = "CLAUDE_CODE_OAUTH_TOKEN";
+
+/** Lokale Erweiterung von `AgentTask` (der Worker setzt sie, das SDK bleibt unverändert): Zugangsdaten aus dem Tresor des Servers, nur im Speicher */
+interface TaskCredentials {
+  readonly values: Readonly<Record<string, string | undefined>>;
+}
 /** Harte Obergrenze eines Laufs (4 h). Das übliche Zeitlimit `agent.timeoutMs` (Standard 2 h) erzwingt der Worker selbst (Entscheidung 0019). */
 export const DEFAULT_TIMEOUT_MS = 4 * 60 * 60_000;
 /** Version der CLI im Image der Sandbox (`ARG CLAUDE_CODE_VERSION` im Dockerfile von plugins/sandbox-docker). */
@@ -86,7 +91,8 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       if (this.runs.has(task.runId)) return void (yield failed(`Lauf ${task.runId} läuft bereits`));
       this.runs.set(task.runId, entry);
 
-      const token = await this.deps.secrets(TOKEN_SECRET).catch(() => undefined);
+      // Wert aus dem Tresor des Servers (lokale Erweiterung `AgentTask.credentials`, Entscheidung 0048) geht vor der Umgebung des Workers
+      const token = (task as AgentTask & { credentials?: TaskCredentials }).credentials?.values[TOKEN_SECRET] || (await this.deps.secrets(TOKEN_SECRET).catch(() => undefined));
       if (token === undefined || token === "") {
         return void (yield failed(`${TOKEN_SECRET} ist nicht gesetzt (claude setup-token, Ablage in QUINE_DATA_DIR/.env)`));
       }

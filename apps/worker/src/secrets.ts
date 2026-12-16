@@ -90,7 +90,7 @@ export function jsonStringValuesOf(raw: string): string[] {
  * Alle Formen eines Werts, in denen er in Dateien auftauchen kann: je Form aus `secretsOf` (Wert, letztes Wort, Base64-Inhalt,
  * Teil nach dem Doppelpunkt) die Kodierungen aus `encodingsOf`. Nur Formen ab `MIN_SECRET_LENGTH` Zeichen.
  */
-function formsOf(name: string, raw: string): string[] {
+export function formsOf(name: string, raw: string): string[] {
   const forms = new Set<string>();
   for (const base of secretsOf({ [name]: raw })) {
     if (base.length < MIN_SECRET_LENGTH) continue;
