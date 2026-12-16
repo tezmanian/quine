@@ -67,6 +67,34 @@ describe("Start: weitere Agent-Plugins", () => {
     }
   });
 
+  it("genau ein deklariertes Secret (wie codex): gesetzt → geladen, leer oder fehlend → nicht geladen", async () => {
+    const wert = ["einzel", "wert", "1"].join("-"); // nur zur Laufzeit zusammengesetzt
+    for (const [env, geladen] of [
+      [{ SINGLE_AGENT_TOKEN: wert }, true],
+      [{ SINGLE_AGENT_TOKEN: "" }, false],
+      [{}, false],
+    ] as const) {
+      resetFakes();
+      const p = await prep({ ...baseEnv(tempDir()), ...env });
+      expect([...p.agents.keys()].includes("single-agent")).toBe(geladen);
+      expect(p.skipped.includes("@quine/plugin-agent-single")).toBe(!geladen);
+    }
+  });
+
+  it("mehrere Pflicht-Secrets: fehlt eines, wird das Plugin über detect() nicht übernommen; beide → geladen", async () => {
+    const wert = ["pflicht", "wert", "2"].join("-"); // nur zur Laufzeit zusammengesetzt
+    for (const [env, geladen] of [
+      [{ BOTH_AGENT_A: wert }, false],
+      [{ BOTH_AGENT_B: wert }, false],
+      [{ BOTH_AGENT_A: wert, BOTH_AGENT_B: wert }, true],
+    ] as const) {
+      resetFakes();
+      const p = await prep({ ...baseEnv(tempDir()), ...env });
+      expect([...p.agents.keys()].includes("both-agent")).toBe(geladen);
+      expect(p.networkAllow.includes("both.example.test")).toBe(geladen);
+    }
+  });
+
   it("Image-Version wird je Plugin geprüft: falsche imageVersion des zweiten Plugins stoppt den Start und nennt dessen CLI", async () => {
     resetFakes();
     const dir = tempDir();
