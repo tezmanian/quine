@@ -1,0 +1,13 @@
+@quine/plugin-agent-fake
+@quine/plugin-agent-other
+@quine/plugin-analyzer-fake
+@quine/plugin-chat-fake
+@quine/plugin-chat-fake-matrix
+@quine/plugin-needs-secret
+@quine/plugin-scm-fake
+@quine/plugin-scm-gitea
+@quine/plugin-storage-other
+@quine/plugin-storage-sqlite
+@quine/plugin-throws
+@quine/plugin-tracker-fake
+invalid
