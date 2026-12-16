@@ -83,6 +83,7 @@ describe("Aufgabe anlegen", () => {
     expect(tasks[0]?.body).toContain("Mit Filtern");
     expect(last()).toMatchObject({ ref: msg.ref });
     expect(last()?.text).toContain(`/tasks/${tasks[0]?.id}`);
+    expect(last()?.text.startsWith("Aufgabe angelegt:")).toBe(true); // Vertrag mit chat-slack (`CREATED_PREFIX`): diese Antwort ist dort der Bezug im Thread
     const entry = (await audit(e, "chat.task.create")).find((a) => a.result === "ok");
     expect(entry).toMatchObject({ actor: { kind: "chat", id: e.bob.id }, projectId: e.project.id, target: { type: "task", id: tasks[0]?.id } });
     expect(entry?.detail).not.toContain("Baue eine Suche"); // nur Längen, nie Text
