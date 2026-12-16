@@ -2,9 +2,9 @@ import { AgentSecretsBoard } from "@/components/agent-secrets-board";
 import { AgentDefaultsForm } from "@/components/agent-defaults-form";
 import { SettingsNav } from "@/components/settings-nav";
 import { Alert } from "@/components/ui/alert";
-import { getAgentDefaults, getAgentSecrets, getProjectAgents, listPlugins, listProjects } from "@/lib/api";
+import { getAgentDefaults, getAgentSecrets, getProjectAgents, getSettings, listPlugins, listProjects } from "@/lib/api";
 import { getT } from "@/i18n/server";
-import { agentPluginNames, capabilitiesOf, inheritingCount } from "@/lib/agents";
+import { agentPluginNames, capabilitiesOf, disabledAgentPlugins, inheritingCount } from "@/lib/agents";
 import { currentUser } from "@/lib/current";
 import { can } from "@/lib/permissions";
 import { canViewAudit } from "@/lib/audit";
@@ -29,7 +29,8 @@ export default async function AgentDefaultsPage() {
   // Wie viele Projekte haben keine eigene Liste (erben also alles)? Abfrage je Projekt; schlägt eine fehl, wird nichts behauptet.
   const views = await Promise.all(projects.map((p) => getProjectAgents(p.id).catch(() => undefined)));
   const inheriting = views.every((v) => v !== undefined) ? inheritingCount(views.filter((v) => v !== undefined)) : undefined;
-  const names = agentPluginNames(plugins, Object.values(view.defaults).map((d) => d.plugin));
+  const disabled = disabledAgentPlugins(await getSettings().catch(() => undefined));
+  const names = agentPluginNames(plugins, Object.values(view.defaults).map((d) => d.plugin), disabled);
   const capabilities = Object.fromEntries(names.map((n) => [n, capabilitiesOf(plugins, n)]));
   // Zugangsdaten (Entscheidung 0048): nur mit dem Recht; ein Ladefehler zeigt einen Hinweis statt die Seite zu stören
   const secrets = can(me, "configureAgentSecrets") ? await getAgentSecrets().catch(() => null) : undefined;

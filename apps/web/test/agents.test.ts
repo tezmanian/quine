@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   agentPluginNames,
   capabilitiesOf,
+  disabledAgentPlugins,
   entriesOf,
   entryFromForm,
   fieldVisibility,
@@ -249,5 +250,26 @@ describe("Planer als parallele Rolle (Varianten, Entscheidung 0036 C)", () => {
   it("Schwerpunkt ist Pflicht, sobald es mehrere aktive Planer gibt", () => {
     expect(focusRequired("planner", 0)).toBe(false);
     expect(focusRequired("planner", 1)).toBe(true);
+  });
+});
+
+describe("Agentenauswahl: gemini nur mit eingeschalteter Einstellung (Entscheidung 0046, Baustein B)", () => {
+  const plugins = ["claude-code", "codex", "gemini"].map((n) => ({ name: `@quine/plugin-agent-${n}`, extensionPoint: "agent", status: "loaded" as const }));
+  const view = (ui: boolean | null) => ({ global: { "agents.gemini.enabled": { ui, default: false } } });
+
+  it("Standard und ausgeschaltet: gemini wird nicht angeboten", () => {
+    expect(disabledAgentPlugins(view(null))).toEqual(["gemini"]);
+    expect(disabledAgentPlugins(view(false))).toEqual(["gemini"]);
+    expect(disabledAgentPlugins(undefined)).toEqual(["gemini"]);
+    expect(agentPluginNames(plugins, [], disabledAgentPlugins(view(null)))).toEqual(["claude-code", "codex"]);
+  });
+
+  it("eingeschaltet: gemini wird angeboten", () => {
+    expect(disabledAgentPlugins(view(true))).toEqual([]);
+    expect(agentPluginNames(plugins, [], disabledAgentPlugins(view(true)))).toEqual(["claude-code", "codex", "gemini"]);
+  });
+
+  it("bestehende Auswahl bleibt sichtbar, auch wenn ausgeschaltet", () => {
+    expect(agentPluginNames(plugins, ["gemini"], ["gemini"])).toEqual(["claude-code", "codex", "gemini"]);
   });
 });

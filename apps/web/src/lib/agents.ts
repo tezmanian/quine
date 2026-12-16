@@ -1,6 +1,6 @@
 import type { I18nCtx } from "@/i18n/ctx";
 import { MAX_SERVERS_PER_AGENT, assignedFromForm, sameIds } from "./mcp";
-import { AGENT_FIELDS, AGENT_ROLE_IDS, type AgentField, type AgentFields, type AgentHistoryEntry, type AgentRoleId, type AgentView, type AgentsView, type PluginCapabilities, type PluginSummary, type ProjectAgentEntry, type SkillsCheck } from "./types";
+import { AGENT_FIELDS, AGENT_ROLE_IDS, type AgentField, type AgentFields, type AgentHistoryEntry, type AgentRoleId, type AgentView, type AgentsView, type PluginCapabilities, type PluginSummary, type ProjectAgentEntry, type SettingsView, type SkillsCheck } from "./types";
 
 /*
  * Reine Logik des Reiters „Agenten“ und der Seite „Agenten-Standards“ (Entscheidung 0036, Baustein B); ohne Browser testbar.
@@ -128,11 +128,24 @@ export function capabilitiesOf(plugins: readonly Pick<PluginSummary, "name" | "e
   return plugins.find((p) => p.extensionPoint === "agent" && (p.name === plugin || p.name.endsWith(`plugin-agent-${plugin}`)))?.capabilities;
 }
 
-/** Kennungen der Agent-Plugins für die Auswahl (Kurzname wie `claude-code`) */
-export function agentPluginNames(plugins: readonly Pick<PluginSummary, "name" | "extensionPoint" | "status">[], current: string[] = []): string[] {
+/** Einstellung, die Gemini in der Agentenauswahl freigibt (global, Standard aus; Entscheidung 0046, Baustein B) */
+export const GEMINI_SETTING = "agents.gemini.enabled";
+
+/** Agent-Plugins, die laut Einstellungen nicht angeboten werden (heute nur `gemini`, solange `agents.gemini.enabled` nicht an ist) */
+export function disabledAgentPlugins(settings: Pick<SettingsView, "global"> | undefined): string[] {
+  const entry = settings?.global[GEMINI_SETTING];
+  return (entry?.ui ?? entry?.default ?? false) === true ? [] : ["gemini"];
+}
+
+/**
+ * Kennungen der Agent-Plugins für die Auswahl (Kurzname wie `claude-code`). `disabled`: nicht angebotene Plugins; bereits
+ * gewählte (`current`) bleiben sichtbar, auch wenn sie ausgeschaltet sind.
+ */
+export function agentPluginNames(plugins: readonly Pick<PluginSummary, "name" | "extensionPoint" | "status">[], current: string[] = [], disabled: readonly string[] = []): string[] {
   const names = plugins
     .filter((p) => p.extensionPoint === "agent" && p.status === "loaded")
-    .map((p) => (/plugin-agent-(.+)$/.exec(p.name)?.[1] ?? p.name));
+    .map((p) => (/plugin-agent-(.+)$/.exec(p.name)?.[1] ?? p.name))
+    .filter((n) => !disabled.includes(n));
   return [...new Set([...names, ...current.filter((c) => c !== "")])];
 }
 
