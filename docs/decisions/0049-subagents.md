@@ -1,6 +1,6 @@
 # Entscheidung 0049: Subagents für Coding-Agenten (Werkzeug `Task`)
 
-Stand: 2026-12-15 · **Entwurf, wartet auf Freigabe durch den Betreiber.** Anlass: Abgetrennt aus #240 (Skills ausdrücklich aufrufen). Manche Planungs-Skills, z. B. „Elephant & Goldfish“, brauchen Subagents für parallele Prüfungen. Eine neue Fähigkeit des Agenten braucht ihre Sicherheitsprüfung vor dem Bau, nicht erst im PR. Dieser Entwurf konkretisiert 0036 Abschnitt 5 und Baustein E; er ändert 0036 nicht. **Nur Entwurf, keine Umsetzung.** Umgesetzt wird nach der Freigabe in eigenen Tickets (Bausteine A–G).
+Stand: 2026-12-15 · **freigegeben durch den Betreiber (16.12.2026, 15:52); die offenen Punkte gelten mit den Annahmen dieses Entwurfs.** Anlass: Abgetrennt aus #240 (Skills ausdrücklich aufrufen). Manche Planungs-Skills, z. B. „Elephant & Goldfish“, brauchen Subagents für parallele Prüfungen. Eine neue Fähigkeit des Agenten braucht ihre Sicherheitsprüfung vor dem Bau, nicht erst im PR. Dieser Entwurf konkretisiert 0036 Abschnitt 5 und Baustein E; er ändert 0036 nicht. **Nur Entwurf, keine Umsetzung.** Umgesetzt wird nach der Freigabe in eigenen Tickets (Bausteine A–G).
 
 ## Ausgangslage
 
@@ -94,6 +94,22 @@ Bis A–C gemergt und belegt sind, bleibt alles aus.
 4. **Verhalten bei Verstoß:** Annahme: Hook lehnt den Aufruf ab; bei Umgehung bricht der Lauf ab.
 5. **Wege aus Abschnitt 2:** Annahme: Option 1 (Ausblenden und Zurücksetzen).
 6. **Doku-Belege:** Wer prüft die in der Ausgangslage genannten Seiten (Zugriff aus der Sandbox fehlt)?
+
+## Nachtrag bei der Freigabe: Belege aus der offiziellen Doku (16.12.2026)
+
+Gelesen am 15.12.2026: [Subagents](https://code.claude.com/docs/en/sub-agents), [Hooks](https://code.claude.com/docs/en/hooks), [Headless / `claude -p`](https://code.claude.com/docs/en/headless). Die Punkte gelten für die Umsetzung als verbindliche Ergänzung; wo sie einer Aussage oben widersprechen, gilt der Nachtrag.
+
+**Belegt (stützt den Entwurf):** Werkzeug-Aufrufe in Subagents lösen dieselben `PreToolUse`/`PostToolUse`-Hooks aus, mit `agent_id` und `agent_type` in der Eingabe. Subagents übernehmen die Berechtigungsregeln des Hauptlaufs und werden nur eingeschränkt, nicht erweitert (Ausnahme: unter `bypassPermissions`, `acceptEdits` oder auto gilt der Modus des Hauptlaufs). Frontmatter-Hooks aus Agent-Dateien des Projekts laufen erst nach Bestätigung des Workspace-Trust, ein `-p`-Lauf gilt nicht als Bestätigung. `parent_tool_use_id` ordnet Nachrichten im `stream-json` dem startenden Aufruf zu (Baustein F).
+
+**Anpassungen:**
+1. **Name:** Das Werkzeug heißt seit Claude Code 2.1.63 `Agent`; `Task(...)` gilt als Alias. Regeln und Hook-Matcher prüfen `Agent` und den Alias.
+2. **Verschachtelung:** Standard sind bis zu drei Ebenen. Der Worker setzt `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1`; der Hook bleibt Gegenprüfung.
+3. **Parallelität:** Standard sind mindestens 20 gleichzeitig. Der Worker setzt `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` auf `maxSubagents`; der Hook-Zähler aus Abschnitt 4 wird Gegenprüfung.
+4. **Hintergrund-Subagents** sind der Standard. `claude -p` wartet danach bis zu 10 Minuten (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`). Die Zeitgrenze des Workers (Abschnitt 1) schließt diese Wartezeit ein bzw. begrenzt die Variable.
+5. **Herkunft der Definitionen (Abschnitt 2):** Reihenfolge bei gleichem Namen: verwaltete Einstellungen > `--agents` > `.claude/agents/` > `~/.claude/agents/` > Plugin. `--agents` überschreibt nur gleichnamige Definitionen; neue Namen aus dem Arbeitsbaum blieben sichtbar, das Ausblenden bleibt deshalb nötig. `--bare` scheidet aus, weil es auch die Hooks aus `--settings` abschaltet.
+6. **Sperren je Name:** `permissions.deny` bzw. `--disallowedTools` mit `Agent(<name>)` sperrt laut Doku den Aufruf, auch wenn `init.agents` die Definition weiter listet. Ob der Aufruf wirklich abgelehnt wird, ist der Prüfpunkt von Baustein A.
+
+**Weiter nicht belegt (vor der Freigabe der Funktion mit echter CLI messen):** ob `total_cost_usd`/`modelUsage` im Ergebnis die Subagents einschließen, und ob ein `PreToolUse`-Hook den `Agent`-Aufruf selbst sicher ablehnt. Bis das belegt ist, bleibt die Funktion aus (Leitlinie fail closed).
 
 ## Nicht Teil dieser Entscheidung
 
