@@ -26,6 +26,7 @@ import type { QualityScorecard } from "./quality-scorecard.js";
 import type { RunHistory } from "./run-history.js";
 import { latestPullRequest, type PullRequestRef, type PullRequests } from "./pull-requests.js";
 import type { Analyzer, AnalyzerClaim } from "./analyzer.js";
+import { rawResultSchema as automationRawSchema, type AutomationClaim, type Automations } from "./automations.js";
 import type { LearnerClaim, LearnerJob, Learning } from "./learning.js";
 import type { LearningMode } from "./learning-events.js";
 import type { Owners, OwnersMode } from "./owners.js";
@@ -164,6 +165,8 @@ export const completeResultSchema = z
     codeowners: z.string().max(70_000).optional(),
     /** Inhalt von `analysis.json` eines analyze-Jobs (Entscheidung 0043, Baustein C): roh, der Server prüft, entschärft und schwärzt ihn */
     analysis: z.unknown().optional(),
+    /** Rohe Meldung eines automation-Jobs (Entscheidung 0047, Baustein A): Ausgabe, Exit-Code, Dauer, Hinweise; der Server wertet aus, der Worker nie */
+    automation: automationRawSchema.optional(),
     /** Ergebnis eines learner-Jobs der Art `analyze` (Entscheidung 0033): rohe Regeln (der Server validiert jede einzeln) oder ein Hinweis */
     learning: z
       .object({
@@ -200,6 +203,8 @@ const jobPayloadSchema = z.object({
   learner: z.discriminatedUnion("kind", [z.object({ kind: z.literal("analyze"), toSeq: z.number().int().min(1) }), z.object({ kind: z.literal("propose") })]).optional(),
   /** Automatische Beantwortung (Entscheidung 0034, Baustein B): nur bei answerer-Jobs; Runde, Agent (ab 1) und Zahl der Agenten */
   answerer: z.object({ round: z.number().int().min(1), agent: z.number().int().min(1), agents: z.number().int().min(1) }).optional(),
+  /** Automatisierung (Entscheidung 0047, Baustein A): nur bei automation-Jobs; welche und warum */
+  automation: z.object({ automationId: z.string(), trigger: z.enum(["schedule", "after-merge", "manual"]) }).optional(),
 });
 type JobPayload = z.infer<typeof jobPayloadSchema>;
 
@@ -267,6 +272,8 @@ export interface ClaimResult {
   answerer?: AnswererClaim;
   /** Nur bei analyze-Jobs (Entscheidung 0043, Baustein C): Modus (nur `clean-room`), Obergrenze der Vorschläge und der MCP-Server des Analyzer-Plugins; keine Zugangsdaten */
   analyzer?: AnalyzerClaim;
+  /** Nur bei automation-Jobs (Entscheidung 0047, Baustein A): Name, Befehl, Zeitlimit, Auslöser und Stand (main); keine Zugangsdaten, keine Tokens */
+  automation?: AutomationClaim;
 }
 
 /** Festlegungen des Betreibers als Entscheidung festhalten: Schalter und Ordner im Repo */
@@ -367,6 +374,8 @@ export interface WorkerServiceDeps {
   learning?: Pick<Learning, "mode" | "stillWanted" | "claimInfo" | "completeAnalysis" | "completeProposal" | "failed">;
   /** Analyzer-Lauf (Entscheidung 0043, Baustein C); ohne: keine analyze-Jobs */
   analyzer?: Pick<Analyzer, "stillWanted" | "claimInfo" | "markClaimed" | "complete" | "failed">;
+  /** Automatisierungen (Entscheidung 0047, Baustein A); ohne: keine automation-Jobs */
+  automations?: Pick<Automations, "stillWanted" | "claimInfo" | "markClaimed" | "complete" | "failed" | "released">;
   /** Zuständigkeit aus CODEOWNERS: `mode` im claim, Text aus dem Plan-Ergebnis ablegen; ohne: `off` */
   owners?: Pick<Owners, "mode" | "record">;
   /** Globale Pause (`SystemPauseStore`)? Dann werden alle fälligen Jobs zurückgestellt; ohne: nie */
@@ -587,7 +596,7 @@ export class WorkerService {
         id: uuidv7(),
         taskId: candidate.task.id,
         // Der Lernlauf nutzt `Run.phase` `review` (das SDK bleibt unverändert, Entscheidung 0033); die Job-Art `learner` steht im Job.
-        phase: candidate.kind === "learner" || candidate.kind === "answerer" ? "review" : candidate.kind,
+        phase: candidate.kind === "learner" || candidate.kind === "answerer" || candidate.kind === "automation" ? "review" : candidate.kind,
         agent,
         status: "queued",
       });
@@ -605,6 +614,7 @@ export class WorkerService {
         ...(candidate.kind === "plan" && candidate.planner ? { planner: candidate.planner } : {}),
         ...(candidate.kind === "learner" && candidate.learner ? { learner: candidate.learner } : {}),
         ...(candidate.kind === "answerer" && candidate.answerer ? { answerer: candidate.answerer } : {}),
+        ...(candidate.kind === "automation" && candidate.automation ? { automation: { automationId: candidate.automation.automationId, trigger: candidate.automation.trigger } } : {}),
       };
       await tx.jobs.enqueue(candidate.kind, payload);
       job = await tx.jobs.claim(kinds, lockMs);
@@ -635,7 +645,7 @@ export class WorkerService {
 
     if (job.attempts > maxAttempts) {
       // Z. B. mehrfach abgelaufene Sperren: Versuche aufgebraucht.
-      await this.finalFailure(tx, out, { jobId: job.id, token, run, taskId: task.id, error: "Versuche aufgebraucht" }, defer, p.planReview, p.learner ? { job: p.learner, projectId: p.projectId } : undefined, p.answerer, p.planner);
+      await this.finalFailure(tx, out, { jobId: job.id, token, run, taskId: task.id, error: "Versuche aufgebraucht" }, defer, p.planReview, p.learner ? { job: p.learner, projectId: p.projectId } : undefined, p.answerer, p.planner, p.automation ? { projectId: p.projectId, automationId: p.automation.automationId } : undefined);
       return { kind: "again" };
     }
 
@@ -690,6 +700,18 @@ export class WorkerService {
         await tx.jobs.complete(job.id, token);
         await tx.runs.update(run.id, { status: "cancelled", finishedAt: nowIso, summary: "Analyse nicht mehr gewünscht" });
         if (analyzer) defer.push(() => analyzer.failed(task.projectId));
+        return { kind: "again" };
+      }
+    }
+
+    if (p.phase === "automation") {
+      // Die Einstellung wurde ausgeschaltet oder die Automatisierung ist weg oder aus: der Job ist überholt; der Auslöser bleibt stehen (nichts wurde ausgeführt).
+      const automations = this.deps.automations;
+      if (!automations || !p.automation || !(await automations.stillWanted(task.projectId, p.automation.automationId))) {
+        await tx.jobs.complete(job.id, token);
+        await tx.runs.update(run.id, { status: "cancelled", finishedAt: nowIso, summary: "Automatisierung nicht mehr gewünscht" });
+        const wanted = p.automation;
+        if (automations && wanted) defer.push(() => automations.released(task.projectId, wanted.automationId));
         return { kind: "again" };
       }
     }
@@ -845,6 +867,18 @@ export class WorkerService {
       }
       defer.push(() => service.markClaimed(project.id));
     }
+    const automation = p.phase === "automation" && p.automation ? await this.deps.automations?.claimInfo(project.id, { kind: "automation", ...p.automation }) : undefined;
+    if (p.phase === "automation") {
+      const service = this.deps.automations;
+      const wanted = p.automation;
+      if (!automation || !service || !wanted) {
+        await tx.jobs.complete(job.id, token);
+        await tx.runs.update(run.id, { status: "cancelled", finishedAt: nowIso, summary: "Automatisierung: kein Auftrag" });
+        if (service && wanted) defer.push(() => service.released(project.id, wanted.automationId));
+        return { kind: "again" };
+      }
+      defer.push(() => service.markClaimed(project.id, { kind: "automation", ...wanted }));
+    }
     const branch = p.phase === "build" || p.phase === "review" ? await this.branchOf(tx, task, project) : undefined;
     const evidence = p.phase === "plan" && this.deps.evidence && this.deps.evidencePlanner?.(project.id) === true ? await this.evidenceFor(tx, task.id, project.id) : [];
     const baselineNeeded = p.phase === "build" && this.deps.quality ? await this.deps.quality.baselineNeeded(project.id) : false;
@@ -867,6 +901,7 @@ export class WorkerService {
         ...(branch ? { branch } : {}),
         ...(learner ? { learner } : {}),
         ...(analyzer ? { analyzer } : {}),
+        ...(automation ? { automation } : {}),
         ...(evidence.length > 0 ? { evidence } : {}),
         ...(answerer ? { answerer } : {}),
         ...(p.phase === "build" && p.fix ? { fix: p.fix } : {}),
@@ -926,6 +961,8 @@ export class WorkerService {
     if (p.phase === "answerer") return this.deps.agentOptions?.(projectId, "review", "answerer", p.answerer ? p.answerer.agent - 1 : undefined);
     // Der Analyse-Lauf liest nur und fasst zusammen wie der Lernlauf: gleiche Rolle (Modell, Aufwand, Agent)
     if (p.phase === "analyze") return this.deps.agentOptions?.(projectId, "learner");
+    // Die Automatisierung ist kein Agent-Lauf: ein Befehl in der Sandbox
+    if (p.phase === "automation") return undefined;
     return this.deps.agentOptions?.(projectId, p.phase, p.phase === "build" && (p.fix?.kind === "ci" || p.fix?.kind === "conflict") ? (p.fix.kind === "ci" ? "ci" : "conflict") : undefined, p.phase === "plan-review" && p.planReview ? p.planReview.critic - 1 : p.phase === "plan" && p.planner ? p.planner.number - 1 : undefined);
   }
 
@@ -1225,6 +1262,15 @@ export class WorkerService {
         const a = payload.data.answerer;
         const clarifications = this.deps.clarifications;
         if (clarifications && a) after = () => clarifications.answererComplete({ taskId: run.taskId, round: a.round, agent: a.agent, raw: input.result?.answers });
+        return {};
+      }
+      if (payload.data.phase === "automation") {
+        // Eine Automatisierung ändert die System-Aufgabe nie. Die rohe Meldung wertet der Server nach dem Commit aus (Datei im Datenordner); ein Fehler dort
+        // lässt den Auslöser stehen (zeitbasierte Wiederholung), er ist nie „abgearbeitet“.
+        const automations = this.deps.automations;
+        const wanted = payload.data.automation;
+        const projectId = payload.data.projectId;
+        if (automations && wanted) after = async () => void (await automations.complete({ projectId, runId: run.id, automationId: wanted.automationId, raw: input.result?.automation }));
         return {};
       }
       if (payload.data.phase === "analyze") {
@@ -1624,7 +1670,7 @@ export class WorkerService {
         if (!FINISHED.has(run.status)) await tx.runs.update(run.id, { status: "queued", summary: input.error });
         return { retry: true, attempts, retryAfter };
       }
-      await this.finalFailure(tx, out, { jobId, token: input.lockToken, run, taskId: run.taskId, error: input.error }, defer, payload.data.planReview, payload.data.learner ? { job: payload.data.learner, projectId: payload.data.projectId } : undefined, payload.data.answerer, payload.data.planner);
+      await this.finalFailure(tx, out, { jobId, token: input.lockToken, run, taskId: run.taskId, error: input.error }, defer, payload.data.planReview, payload.data.learner ? { job: payload.data.learner, projectId: payload.data.projectId } : undefined, payload.data.answerer, payload.data.planner, payload.data.automation ? { projectId: payload.data.projectId, automationId: payload.data.automation.automationId } : undefined);
       return { retry: false, attempts };
     });
     await this.runDeferred(defer);
@@ -1642,10 +1688,17 @@ export class WorkerService {
     learner?: { job: LearnerJob; projectId: Id },
     answerer?: { round: number; agent: number },
     planner?: { number: number; of: number; round: number },
+    automation?: { projectId: Id; automationId: Id },
   ): Promise<void> {
     await tx.jobs.fail(f.jobId, f.token, f.error);
     if (!FINISHED.has(f.run.status)) {
       await tx.runs.update(f.run.id, { status: "failed", finishedAt: this.deps.now().toISOString(), summary: f.error });
+    }
+    // Eine gescheiterte Automatisierung ändert die System-Aufgabe nie; der Auslöser bleibt stehen und wird zeitbasiert wiederholt.
+    if (automation) {
+      const automations = this.deps.automations;
+      if (automations) defer.push(() => automations.failed(automation.projectId, automation.automationId, f.error));
+      return;
     }
     // Ein gescheiterter Analyse-Lauf ändert die System-Aufgabe nie; der Wunsch ist erledigt (ein Mensch startet neu).
     if (f.run.phase === "analyze") {

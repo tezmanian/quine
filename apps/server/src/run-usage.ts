@@ -66,6 +66,7 @@ export function stageOf(payload: { phase: string; fix?: { kind?: string } | unde
       return "review";
     case "learner":
     case "analyze":
+    case "automation":
       return "learner";
     default:
       if (payload.fix?.kind === "ci") return "ci-fix";

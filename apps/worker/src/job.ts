@@ -31,8 +31,9 @@ import { finishMerge, startMerge, type MergeEnv, type MergeStart } from "./merge
 import { mergeCiHolds, type CiHold } from "./ci-files.js";
 import { MAX_PLAN_CHECK_BYTES, PLAN_CHECK_FILE, gapTextDe, normalizePlanPath, parsePlanCheck, planCheckItems, type PlanCheckItem, type PlanCheckReport } from "./plan-check.js";
 import { PushError, PushRejectedError, SAFE_GIT_ARGS, assertCloneConfig, baseGitEnv, commitAndPush, runGit, scrubSecrets, type GitRunner } from "./push.js";
+import { runAutomationCommand, type AutomationRaw } from "./automation.js";
 import { ANALYZER_SERVER_ID, allowlistWithSkipped, analyzerAgentServer, describeServers, describeSkipped, isNonPublicHost, secretsOfServers, toAgentServers, type ResolvedMcpServer } from "./mcp-run.js";
-import { authSecrets, mergeSecrets, type NamedSecret, type SecretPatternMode } from "./secrets.js";
+import { SECRET_PATTERNS, authSecrets, mergeSecrets, type NamedSecret, type SecretPatternMode } from "./secrets.js";
 import { EventSender, type CancelReason } from "./sender.js";
 import { GitQueue, Snapshotter } from "./snapshot.js";
 
@@ -266,6 +267,8 @@ export class JobRun {
   private readonly heartbeat: Heartbeat;
   private readonly lockToken: string;
   private readonly runId: string;
+  /** Rohe Meldung einer Automatisierung (nur bei automation-Jobs) */
+  private automationRaw: AutomationRaw | undefined;
   private readonly startedAt = new Date().toISOString();
 
   constructor(
@@ -378,6 +381,8 @@ export class JobRun {
       if (this.repos) await this.linkRepos(ws, this.repos);
       if (this.cancelReason === undefined && this.result.claim.learner !== undefined) {
         done = await this.runLearner(ws, this.result.claim.learner);
+      } else if (this.cancelReason === undefined && this.result.claim.automation !== undefined) {
+        done = await this.runAutomation(ws, this.result.claim.automation);
       } else if (this.cancelReason === undefined && this.result.claim.analyzer !== undefined) {
         done = await this.runAnalyzer(ws, this.result.claim.analyzer);
       } else if (this.cancelReason === undefined && this.result.claim.answerer !== undefined) {
@@ -1245,6 +1250,28 @@ export class JobRun {
     return this.runAgent(analyzerPrompt({ mode: info.mode, maxProposals: info.maxProposals, mcpServerName: ANALYZER_SERVER_ID }), ws);
   }
 
+  /**
+   * Automatisierung (Entscheidung 0047, Baustein A): Der Befehl des Projekts läuft in der Sandbox auf dem Klon von main, ohne zusätzliche
+   * Umgebung und mit dem Zeitlimit aus dem Claim; es läuft kein Agent. Der Worker wertet nichts aus, pusht nie und schreibt in keine Datenbank:
+   * Die rohe Meldung geht mit `complete` an den Server. Ein Befehl mit Exit-Code ≠ 0 ist ein normaler Lauf (Werkzeuge melden Befunde so).
+   */
+  private async runAutomation(ws: Workspace & { id: string }, info: NonNullable<ClaimResult["claim"]["automation"]>): Promise<DoneEvent | undefined> {
+    this.sender.push({ type: "message", text: `Automatisierung "${this.scrub(firstLine(info.name, 80))}" (${info.trigger}): ${this.scrub(firstLine(info.command, 120))}` });
+    const raw = await runAutomationCommand(ws, info.command, info.timeoutMinutes * 60_000, { scrub: (t) => this.scrubPatterns(this.scrub(t)), signal: this.abortChecks.signal, onLine: (line) => this.sender.push({ type: "message", text: line }) });
+    if (raw.aborted || this.cancelReason !== undefined) return undefined;
+    const { aborted: _aborted, ...rest } = raw;
+    this.automationRaw = rest;
+    const hint = raw.hints.length === 0 ? "" : ` (Hinweis: ${raw.hints.join(", ")})`;
+    this.sender.push({ type: "message", text: `Automatisierung beendet: Exit-Code ${raw.exitCode ?? "-"}, ${Math.round(raw.durationMs / 1000)} s${hint}` });
+    return { type: "done", ok: true, summary: `Automatisierung "${firstLine(info.name, 80)}" ausgeführt` };
+  }
+
+  /** Ergebnis eines automation-Jobs: nur die rohe Meldung; es wird nichts gepusht */
+  private automationResult(done: { summary: string }): CompleteResult {
+    if (this.automationRaw === undefined) throw new Error("Die Automatisierung hat kein Ergebnis geliefert");
+    return { summary: done.summary, automation: this.automationRaw };
+  }
+
   /** Ergebnis eines analyze-Jobs: `analysis.json` roh (höchstens 200 kB, der Server prüft und entschärft); Änderungen werden verworfen, gepusht wird nie. */
   private async analyzerResult(ws: Workspace, done: { summary: string }): Promise<CompleteResult> {
     const analysis = await this.readAnalysis(ws);
@@ -1976,6 +2003,8 @@ export class JobRun {
    * (fail closed: auch ohne ihre Hosts in der Allowlist). Private Ziele ohne interne Markierung werden nochmals verworfen.
    */
   private async prepareMcp(): Promise<void> {
+    // Die Automatisierung ist ein Befehl ohne Agent: keine MCP-Server und keine Zugangsdaten
+    if (this.result.claim.automation !== undefined) return;
     // Der Analyse-Lauf bekommt nur den MCP-Server des Analyzer-Plugins, nie die externen Server der Rolle (und damit keine Zugangsdaten)
     if (this.result.claim.analyzer !== undefined) return;
     const info = this.result.claim.mcp ?? [];
@@ -2076,6 +2105,13 @@ export class JobRun {
     }
   }
 
+  /** Schwärzt zusätzlich typische Token-Muster (die Ausgabe eines Projekt-Befehls ist fremder Text und kennt keine bekannten Secrets) */
+  private scrubPatterns(text: string): string {
+    let out = text;
+    for (const p of SECRET_PATTERNS) out = out.replace(new RegExp(p.regex.source, `${p.regex.flags.replace("g", "")}g`), "[geschwärzt]");
+    return out;
+  }
+
   private scrub(text: string): string {
     return scrubSecrets(text, this.allSecrets().flatMap((s) => s.values));
   }
@@ -2130,6 +2166,7 @@ export class JobRun {
   /** Ergebnis eines erfolgreichen Laufs: bei `plan` der Plan aus der Datei, bei `build` die geänderten Dateien als `file_change`. */
   private async successResult(ws: Workspace & { id: string }, done: { summary: string }): Promise<CompleteResult> {
     const { run } = this.result.claim;
+    if (this.result.claim.automation !== undefined) return this.automationResult(done);
     if (this.result.claim.learner !== undefined) return this.learnerResult(ws, done);
     if (this.result.claim.analyzer !== undefined) return this.analyzerResult(ws, done);
     if (this.result.claim.answerer !== undefined) return this.answererResult(ws, done);
