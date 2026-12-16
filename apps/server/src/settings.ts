@@ -223,7 +223,7 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
     id: "chat",
     title: "Chat (Aufgaben aus dem Chat)",
     description:
-      "Aufgaben geben, Rückfragen beantworten und Pläne freigeben aus einem Chat-Dienst heraus (Entscheidung 0042, Baustein A; erster Dienst: Telegram). Standard: aus. Nur Chat-Konten, die an einen Quine-Benutzer gebunden sind, dürfen etwas auslösen; es gelten die Rechte des Benutzers im Projekt. Kein Merge, kein Push, keine Einstellungen aus dem Chat.",
+      "Aufgaben geben, Rückfragen beantworten und Pläne freigeben aus einem Chat-Dienst heraus (Entscheidung 0042, Baustein A; Dienste: Telegram, Discord). Standard: aus. Nur Chat-Konten, die an einen Quine-Benutzer gebunden sind, dürfen etwas auslösen; es gelten die Rechte des Benutzers im Projekt. Kein Merge, kein Push, keine Einstellungen aus dem Chat.",
   },
   {
     id: "plugins",
@@ -1866,7 +1866,7 @@ export const REGISTRY: readonly SettingDef[] = [
     scope: "project",
     default: "",
     label: "Freigeschaltete Kanäle",
-    description: "Ein Kanal je Zeile als <dienst>:<kennung>, z. B. telegram:-1001234567890 oder matrix:!abc:example.org (Raum-ID). Nur hier lauscht Quine; Aufgaben aus einem Kanal landen in diesem Projekt. Ein Kanal darf nur in einem Projekt stehen.",
+    description: "Ein Kanal je Zeile als <dienst>:<kennung>, z. B. telegram:-1001234567890, discord:123456789012345678 oder matrix:!abc:example.org (Raum-ID). Nur hier lauscht Quine; Aufgaben aus einem Kanal landen in diesem Projekt. Ein Kanal darf nur in einem Projekt stehen.",
     section: "chat",
     format: "chat-channels",
     multiline: true,
