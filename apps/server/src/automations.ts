@@ -54,7 +54,7 @@ export const RETRY_DELAY_MS = 30 * 60_000;
 /** Nach so vielen erfolglosen Versuchen in Folge ist der Auslöser abgearbeitet (Audit-Eintrag, keine Endlosschleife) */
 export const MAX_ATTEMPTS = 3;
 /** Ein gemerkter Merge-Auslöser verfällt nach dieser Zeit */
-export const PENDING_MERGE_MAX_AGE_MS = 24 * 3_600_000;
+export const PENDING_MERGE_MAX_AGE_MS = 72 * 3_600_000;
 
 // ---- Hinweise des Workers und Ergebnis der Auswertung -----------------------------------------------------------
 
