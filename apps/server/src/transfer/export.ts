@@ -87,7 +87,7 @@ export interface ExportDeps {
   log: Logger;
   now: () => Date;
   /** Bekannte Secrets (Name und Wert); die Werte verlassen diese Klasse nie */
-  secrets: () => readonly KnownSecret[];
+  secrets: () => readonly KnownSecret[] | Promise<readonly KnownSecret[]>;
   quineVersion: string;
   /** Nur für Tests: kleinere Obergrenze (gepackt) */
   maxBytes?: number;
@@ -191,7 +191,7 @@ export class ExportService {
     try {
       await mkdir(this.dir, { recursive: true, mode: 0o700 });
       out = new GzipFile(file, this.max);
-      const known = buildNamedSecrets(this.deps.secrets(), log);
+      const known = buildNamedSecrets(await this.deps.secrets(), log);
       const scope = { users: request.users === true && this.deps.auth !== undefined };
       const written = await this.write(out, request, projects, known, scope);
       const bytes = await out.finish();

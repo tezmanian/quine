@@ -14,7 +14,7 @@ import type { AgentEvent, Task } from "@quine/plugin-sdk";
 import { SYSTEM, type Actor } from "./auth.js";
 import { createTokenBody } from "./api-tokens.js";
 import { DEFAULT_PRIORITY } from "./dependencies.js";
-import { AUDIT_DEFAULT_LIMIT, AUDIT_MAX_LIMIT, AUDIT_RESULTS, AUDIT_SKIPPED_ROUTES, auditActionOf, auditActorOf, auditTargetOf, describeBody, type AuditEntry, type AuditFilter, type AuditResult } from "./audit-log.js";
+import { AUDIT_BODY_SUPPRESSED, AUDIT_DEFAULT_LIMIT, AUDIT_MAX_LIMIT, AUDIT_RESULTS, AUDIT_SKIPPED_ROUTES, auditActionOf, auditActorOf, auditTargetOf, describeBody, type AuditEntry, type AuditFilter, type AuditResult } from "./audit-log.js";
 import { AUDIT_EXPORT_MAX_ROWS, auditCsv } from "./audit-csv.js";
 import { VIEW_SCOPES, createViewBody, patchViewBody } from "./saved-views.js";
 import { ApiError, notFound, toHttpError } from "./errors.js";
@@ -31,6 +31,8 @@ import { mountAgents } from "./agents-api.js";
 import { mountAnalyzer } from "./analyzer-api.js";
 import { mountAutomations } from "./automations-api.js";
 import { mountEvidence, mountEvidenceWorker } from "./evidence-api.js";
+import { mountAgentSecrets, mountAgentSecretsWorker } from "./agent-secrets-api.js";
+import { checkTransport } from "./agent-secrets.js";
 import { mountMcp, mountMcpWorker } from "./mcp-api.js";
 import { MAX_EXTRA_REPOS, mainRepoId, ReposProblem } from "./project-repos.js";
 import { mountNotifications } from "./notifications-api.js";
@@ -311,7 +313,7 @@ export function createApp(quine: Quine): Hono {
         result,
         status,
         ...(result === "ok" ? {} : { code: await errorCodeOf(c.res) }),
-        ...(note?.detail !== undefined ? { detail: note.detail } : await bodyDetail(c)),
+        ...(note?.detail !== undefined ? { detail: note.detail } : AUDIT_BODY_SUPPRESSED.has(matched.key) ? {} : await bodyDetail(c)),
       });
     } catch (error) {
       quine.reportError(error, "audit");
@@ -757,6 +759,7 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
   mountAnalyzer(api, quine, actorOf, { annotate });
   mountAutomations(api, quine, actorOf, { readBody, annotate });
   mountMcp(api, quine, actorOf);
+  mountAgentSecrets(api, quine, actorOf, { annotate });
   // Weitere Repos des Projekts (Entscheidung 0039, Baustein A); nur Admin, die Web-UI folgt mit Baustein C
   api.get("/projects/:id/repos", async (c) => {
     const id = c.req.param("id");
@@ -1504,13 +1507,28 @@ function mountWorker(app: Hono, quine: Quine, token: string): void {
     const input = await readBody(c, claimBody, true);
     // Fähigkeiten des Workers (Entscheidung 0045): als Header, nicht im Body: Ältere Server lehnen unbekannte Body-Felder ab, Header ignorieren sie.
     const capabilities = (c.req.header("x-quine-capabilities") ?? "").split(",").map((v) => v.trim()).filter((v) => /^[a-z0-9-]{1,40}$/.test(v)).slice(0, 20);
-    const result = await worker.claim({ ...input, capabilities });
+    // Zugangsdaten der Agenten (Entscheidung 0048): nur über https (hinter trustProxy laut X-Forwarded-Proto) oder an erlaubte Rechner
+    const requestUrl = new URL(c.req.url);
+    const transport = checkTransport(
+      {
+        protocol: requestUrl.protocol,
+        host: c.req.header("host") ?? requestUrl.host,
+        forwardedProto: c.req.header("x-forwarded-proto"),
+        forwarded: c.req.header("x-forwarded-for") !== undefined || c.req.header("x-forwarded-proto") !== undefined || c.req.header("forwarded") !== undefined,
+        trustProxy: quine.config.trustProxy,
+      },
+      quine.agentSecrets.allowedHosts(),
+    );
+    const result = await worker.claim({ ...input, capabilities, transport });
+    // Die Antwort kann Zugangsdaten enthalten: nie zwischenspeichern
+    c.header("Cache-Control", "no-store");
     return result ? c.json(result) : c.body(null, 204);
   });
 
   // Der Worker meldet seine wirksamen Werte und bekommt die UI-Werte zurück (Entscheidung 0019, Baustein B).
   api.post("/settings", async (c) => {
     const input = await readBody(c, workerReportSchema);
+    if (input.agentSecretsEnv !== undefined) quine.agentSecrets.noteEnv(input.workerId, input.agentSecretsEnv);
     const reply = await quine.settings.report(input);
     await quine.workerMetrics.record(input.workerId, input); // wirft nie
     return c.json({ ...reply, ...(quine.mcpTests.hasPending() ? { mcpTestPending: true } : {}) });
@@ -1588,6 +1606,7 @@ function mountWorker(app: Hono, quine: Quine, token: string): void {
   });
   api.post("/jobs/:id/skills", async (c) => c.json(await worker.acceptSkills(c.req.param("id"), await readBody(c, skillsReportSchema))));
   mountMcpWorker(api, quine, readBody);
+  mountAgentSecretsWorker(api, quine, readBody);
   mountEvidenceWorker(api, quine, { readBody, readRaw });
   api.post("/jobs/:id/fail", async (c) => c.json(await worker.fail(c.req.param("id"), await readBody(c, failBody))));
 

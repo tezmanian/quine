@@ -1,0 +1,7 @@
+{
+  "name": "@quine/plugin-agent-fake",
+  "version": "0.1.0",
+  "extensionPoint": "agent",
+  "displayName": "Fake-Agent (Test)",
+  "permissions": { "secrets": ["FAKE_AGENT_TOKEN", "CODEX_AUTH_JSON"] }
+}

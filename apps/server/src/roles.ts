@@ -229,6 +229,12 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   "POST /api/projects/:id/agents/:agentId/reset": "settings.manage",
   "DELETE /api/projects/:id/agents/:agentId": "settings.manage",
   // Externe MCP-Server und Tresor (Entscheidung 0037): nur admin; Geheimnisse sind nie lesbar
+  // Zugangsdaten der Coding-Agenten (Entscheidung 0048): nur admin, Werte nie lesbar
+  "GET /api/agent-secrets": "settings.manage",
+  "PUT /api/agent-secrets/:name": "settings.manage",
+  "DELETE /api/agent-secrets/:name": "settings.manage",
+  "PUT /api/projects/:id/agent-secrets/:name": "settings.manage",
+  "DELETE /api/projects/:id/agent-secrets/:name": "settings.manage",
   "GET /api/secrets": "settings.manage",
   "PUT /api/secrets/:scope/:name": "settings.manage",
   "DELETE /api/secrets/:scope/:name": "settings.manage",
@@ -435,6 +441,12 @@ export const UI_ACTIONS = {
     "POST /api/projects/:id/agents",
     "POST /api/projects/:id/agents/:agentId/reset",
     "DELETE /api/projects/:id/agents/:agentId",
+  ],
+  configureAgentSecrets: [
+    "PUT /api/agent-secrets/:name",
+    "DELETE /api/agent-secrets/:name",
+    "PUT /api/projects/:id/agent-secrets/:name",
+    "DELETE /api/projects/:id/agent-secrets/:name",
   ],
   configureMcp: [
     "PUT /api/secrets/:scope/:name",

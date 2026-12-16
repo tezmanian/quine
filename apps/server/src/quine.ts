@@ -68,6 +68,7 @@ import { EvidenceStore } from "./evidence-store.js";
 import { PreviewReports } from "./preview-comment.js";
 import { RunHistory } from "./run-history.js";
 import { AgentStore, defaultAgent } from "./agents.js";
+import { AgentSecrets } from "./agent-secrets.js";
 import { SecretsVault } from "./secrets-vault.js";
 import { McpStore } from "./mcp-servers.js";
 import { ReposStore } from "./project-repos.js";
@@ -90,7 +91,7 @@ import { isOutsideHours, nextOpen } from "./schedule.js";
 import { Scheduler, type JobKind } from "./scheduler.js";
 import { OIDC_PLUGIN, withOidcSettings } from "./oidc-config.js";
 import { SettingsHistory } from "./settings-history.js";
-import { REGISTRY, SettingsService, parseChatChannels, skillRefOf, type BoolSettingDef, type ChoiceSettingDef, type IntSettingDef, type SettingDef, type StringSettingDef } from "./settings.js";
+import { REGISTRY, SettingsService, parseChatChannels, parseHostList, skillRefOf, type BoolSettingDef, type ChoiceSettingDef, type IntSettingDef, type SettingDef, type StringSettingDef } from "./settings.js";
 import { TaskService } from "./task-service.js";
 import { TaskArchiveStore } from "./task-archive.js";
 import { TaskPauseStore } from "./task-pause.js";
@@ -219,6 +220,8 @@ export interface Quine {
   mcpRuns: McpRuns;
   /** Testaufrufe „Verbindung testen“ */
   mcpTests: McpTests;
+  /** Zugangsdaten der Agenten aus dem Tresor: Ausgabe beim Claim, Rückgabe, Sperre je Zugang (Entscheidung 0048) */
+  agentSecrets: AgentSecrets;
   /** Zuletzt vom Worker gemeldete Skills je Projekt (`<dataDir>/projects/<id>/skills-seen.json`) */
   projectSkills: ProjectSkills;
   /** Skill-Sammlung (`<dataDir>/skills`, Entscheidung 0036 D) */
@@ -684,6 +687,27 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   notifications.start();
   const mcpRuns = new McpRuns(mcp);
   const mcpTests = new McpTests({ store: mcp, now: () => now() });
+  // Zugangsdaten der Agenten aus dem Tresor (Entscheidung 0048): Namen aus den Manifesten der Agent-Plugins, Standard aus
+  const agentSecretsDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "agentSecrets.enabled" && e.type === "bool");
+  const plainHostsDef = REGISTRY.find((e): e is StringSettingDef => e.key === "agentSecrets.allowPlainHttpHosts" && e.type === "string");
+  const agentSecrets: AgentSecrets = new AgentSecrets({
+    vault,
+    log,
+    enabled: () => (agentSecretsDef ? settings.resolve(agentSecretsDef).value : false),
+    allowPlainHttpHosts: () => parseHostList(plainHostsDef ? settings.resolve(plainHostsDef).value : ""),
+    declared: (plugin) =>
+      entries
+        .filter((e) => e.manifest?.extensionPoint === "agent")
+        .map((e) => ({ plugin: (e.manifest?.name ?? "").replace(/^.*plugin-agent-/, ""), names: e.manifest?.permissions.secrets ?? [], full: e.manifest?.name ?? "" }))
+        .filter((e) => plugin === undefined || e.full === plugin || e.plugin === plugin)
+        .map(({ plugin: id, names }) => ({ plugin: id, names })),
+    known: secretValues,
+    jobLive: async (id) => {
+      const job = await storage.jobs.get(id).catch(() => undefined);
+      return job !== undefined && job.status === "locked" && job.lockedUntil !== undefined && Date.parse(job.lockedUntil) > now().getTime();
+    },
+  });
+  vault.reserveNames(() => agentSecrets.declaredNames().map((d) => d.name));
   /** Skills der Sammlung, die die Regel nennt (`quine:` oder ohne Präfix und vorhanden); `all` meint nur das Repo */
   const collectionOf = (rule: string): Pick<AgentOptions, "collection"> => {
     const out: NonNullable<AgentOptions["collection"]> = [];
@@ -951,7 +975,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const checkOutcome = new CheckOutcomeReports({ trackers, log });
   const evidencePlannerDef = REGISTRY.find((e) => e.key === "evidence.planner");
   const evidencePlanner = (projectId: string): boolean => (evidencePlannerDef ? settings.resolve(evidencePlannerDef, projectId).value === true : false);
-  const worker = new WorkerService({ analyzer, automations, evidence, evidencePlanner, ciAllowChanges, planCheck, ciHold, checkOutcome, planOutcomes, splits: taskSplits, owners, uow, branchNames, ticketKinds, scheduler, planReviews, planVariants, learning, clarifications, runUsage, paused: isPaused, systemPaused: () => systemPause.isPaused(), outsideHours, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, artifacts, preview: previewReports, quality, ci, fixes: conflicts, decisions, agentOptions, runAgents, overrides: runOverrides, projectSkills, mcp, repos, prGroups, mcpRuns, review: reviewAgent, now, log });
+  const worker = new WorkerService({ analyzer, automations, evidence, evidencePlanner, ciAllowChanges, planCheck, ciHold, checkOutcome, planOutcomes, splits: taskSplits, owners, uow, branchNames, ticketKinds, scheduler, planReviews, planVariants, learning, clarifications, runUsage, paused: isPaused, systemPaused: () => systemPause.isPaused(), outsideHours, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, artifacts, preview: previewReports, quality, ci, fixes: conflicts, decisions, agentOptions, runAgents, overrides: runOverrides, projectSkills, mcp, repos, prGroups, mcpRuns, agentSecrets, review: reviewAgent, now, log });
   pullRequests.setWorker(worker);
   const ignoreLog = new DependencyIgnoreLog({ dataDir: config.dataDir, log });
   const tasks = new TaskService({ onArchived: (taskId) => quality.forgetTask(taskId), uow, workflow, worker, planReviews, splits: taskSplits, scm, trackers, log, now, ignoreLog, pauses: taskPauses, archive: taskArchive, learning: learningEvents, stats: reviewStats, runOverrides, overrideAgentRole: (projectId, agentId) => agents.effectiveCached(projectId).find((a) => a.id === agentId && a.enabled)?.role, autoTriage: options.autoTriage ?? true });
@@ -1122,7 +1146,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     dataDir: config.dataDir,
     log,
     now,
-    secrets: () => known,
+    secrets: async () => [...known, ...(await agentSecrets.vaultKnown())],
     quineVersion: readQuineVersion(),
   });
   await exporter.cleanup(); // Reste eines Absturzes
@@ -1234,6 +1258,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     planOutcomes,
     mcpRuns,
     mcpTests,
+    agentSecrets,
     projectSkills,
     skillStore,
     skillUpdates,

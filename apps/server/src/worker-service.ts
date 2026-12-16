@@ -4,6 +4,7 @@ import type { CheckOutcomeReports } from "./check-outcome.js";
 import { CHECK_DONE_REASON } from "./check-outcome.js";
 import type { CiHoldReports } from "./ci-hold.js";
 import { z } from "zod";
+import { AGENT_SECRETS_CAPABILITY, type AgentSecretGrant, type AgentSecretSkipped, type AgentSecrets, type TransportCheck } from "./agent-secrets.js";
 import type { ProjectSkills, SkillsReport } from "./project-skills.js";
 import type { AgentEvent, Id, Job, Logger, Plan, Project, Run, StorageProvider, Task } from "@quine/plugin-sdk";
 import type { BranchNames } from "./branch-names.js";
@@ -244,6 +245,13 @@ export interface ClaimResult {
   agentOptions: AgentOptions;
   /** Zugeordnete, aktive MCP-Server dieses Laufs (Entscheidung 0037): nur Namen, Art und Hosts, nie Werte. Die Geheimnisse gibt `POST /worker/jobs/:id/mcp` einmal ab. */
   mcp?: McpClaimServer[];
+  /**
+   * Nur mit `agentSecrets.enabled`, Tresor-Schlüssel, Fähigkeit `agent-secrets` des Workers und sicherem Transport (Entscheidung 0048):
+   * Zugangsdaten des Agenten dieses Jobs aus dem Tresor (nur Namen aus `permissions.secrets` des Plugins). Der Wert steht nur hier.
+   */
+  agentSecrets?: AgentSecretGrant[];
+  /** Namen (nie Werte), die es im Tresor gäbe, aber nicht ausgegeben wurden (Transport, belegt, Tresorfehler); der Worker nimmt `.env` */
+  agentSecretsSkipped?: AgentSecretSkipped[];
   /** Nur bei Projekten mit weiteren Repos (Entscheidung 0039): Haupt-Repo (`main`) zuerst, dann die weiteren; Befehle roh (leer = Projektwert). Fehlt bei Projekten mit einem Repo. */
   repos?: ClaimRepo[];
   /** Projektwissen (Entscheidung 0033): wirksamer `learning.mode`; bei `off` nimmt der Worker keine Learnings in die Prompts */
@@ -344,6 +352,8 @@ export interface WorkerServiceDeps {
   /** PR-Gruppen (Entscheidung 0039, Baustein B): die PRs je Repo für Prüfungen von Reparaturen mit `fix.repoId` */
   prGroups?: Pick<PrGroupStore, "get">;
   mcpRuns?: Pick<McpRuns, "register">;
+  /** Zugangsdaten der Agenten aus dem Tresor (Entscheidung 0048); ohne: nie ein Feld im Claim */
+  agentSecrets?: Pick<AgentSecrets, "issue" | "release">;
   /** Merkt die vom Worker gemeldeten Skills je Projekt (nur Datei im dataDir); ohne: die Meldung wird angenommen und verworfen */
   projectSkills?: Pick<ProjectSkills, "set">;
   /** Review-Agent (Entscheidung 0022, Baustein C); ohne: keine review-Jobs, keine Reaktion auf geöffnete PRs */
@@ -421,7 +431,7 @@ export class WorkerService {
   // ---- claim -------------------------------------------------------------
 
   /** Gibt den nächsten Job (inklusive `lockToken`) oder `undefined`. */
-  async claim(input: { kinds?: readonly string[] | undefined; agent?: string | undefined; agents?: readonly string[] | undefined; workerId?: string | undefined; capabilities?: readonly string[] | undefined } = {}): Promise<ClaimResult | undefined> {
+  async claim(input: { kinds?: readonly string[] | undefined; agent?: string | undefined; agents?: readonly string[] | undefined; workerId?: string | undefined; capabilities?: readonly string[] | undefined; transport?: TransportCheck | undefined } = {}): Promise<ClaimResult | undefined> {
     const kinds = this.parseKinds(input.kinds);
     const agent = input.agent ?? "worker";
     const worker: ClaimWorker = { id: input.workerId, agents: input.agents, capabilities: input.capabilities };
@@ -456,6 +466,17 @@ export class WorkerService {
           step.result.mcp = info;
           this.deps.mcpRuns?.register(step.result.job.id, step.result.project.id, info.map((s) => s.id));
         }
+      }
+      if (this.deps.agentSecrets) {
+        const issued = await this.deps.agentSecrets.issue({
+          jobId: step.result.job.id,
+          projectId: step.result.project.id,
+          plugin: step.result.agentOptions.plugin,
+          capable: (input.capabilities ?? []).includes(AGENT_SECRETS_CAPABILITY),
+          transport: input.transport ?? { ok: false, reason: "plain_http" },
+        });
+        if (issued.grants.length > 0) step.result.agentSecrets = issued.grants;
+        if (issued.skipped.length > 0) step.result.agentSecretsSkipped = issued.skipped;
       }
       const fix = step.result.fix;
       // Der Job hat den Auftrag im Payload: ihn jetzt aus ci.json räumen (idempotent über die Nummer des Versuchs).
@@ -1474,6 +1495,7 @@ export class WorkerService {
         : undefined;
       if (task && project) await this.deps.ciHold.report({ task, project, commit, proposal: held, hasPullRequest: pullRequest !== undefined || existing !== undefined }).catch(() => undefined);
     }
+    this.deps.agentSecrets?.release(jobId);
     return result;
   }
 
@@ -1653,6 +1675,7 @@ export class WorkerService {
     });
     await this.runDeferred(defer);
     this.forgetJob(jobId);
+    this.deps.agentSecrets?.release(jobId);
     return result;
   }
 

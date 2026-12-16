@@ -353,6 +353,13 @@ function parseCursor(cursor: string): Position {
  * Routen, die nie protokolliert werden: Anmeldung, Abmelden (kein Zustand des Systems) und das Ticket für die Live-Verbindung
  * (technisch, ohne Folgen).
  */
+/** Routen, deren Body einen Wert enthält: Das Audit-Log beschreibt ihn nie (auch nicht mit Feldnamen oder Länge) */
+export const AUDIT_BODY_SUPPRESSED: ReadonlySet<string> = new Set([
+  "PUT /api/agent-secrets/:name",
+  "PUT /api/projects/:id/agent-secrets/:name",
+  "PUT /api/secrets/:scope/:name",
+]);
+
 export const AUDIT_SKIPPED_ROUTES: ReadonlySet<string> = new Set([
   "POST /api/auth/:provider/start",
   "POST /api/auth/:provider/complete",
@@ -425,6 +432,10 @@ export const AUDIT_ACTIONS: Readonly<Record<string, string>> = {
   "POST /api/skills/:name/update/apply": "skill.update",
   "DELETE /api/skills/:name": "skill.delete",
   "DELETE /api/skills/:name/:stand": "skill.delete-stand",
+  "PUT /api/agent-secrets/:name": "agent_secret.set",
+  "DELETE /api/agent-secrets/:name": "agent_secret.delete",
+  "PUT /api/projects/:id/agent-secrets/:name": "agent_secret.set",
+  "DELETE /api/projects/:id/agent-secrets/:name": "agent_secret.delete",
   "PUT /api/secrets/:scope/:name": "secret.write",
   "DELETE /api/secrets/:scope/:name": "secret.delete",
   "PUT /api/mcp-templates/:tid": "mcp.template-write",
@@ -474,6 +485,7 @@ const ROOT_TYPES: Readonly<Record<string, string>> = {
   "role-migration": "role-migration",
   auth: "user",
   secrets: "secret",
+  "agent-secrets": "agent-secret",
   "mcp-templates": "mcp-template",
   chat: "chat-account",
 };
@@ -496,6 +508,12 @@ export function auditTargetOf(routeKey: string, path: string): { type: string; i
   if (pattern[1] === "secrets" && pattern[2] === ":scope" && pattern[3] === ":name") {
     // Geheimnis: Scope und Name (nie der Wert)
     return { type: "secret", id: `${decode(actual[2] ?? "")}/${decode(actual[3] ?? "")}` };
+  }
+  const agentIdx = pattern.indexOf("agent-secrets");
+  if (agentIdx >= 0 && pattern[agentIdx + 1] === ":name") {
+    // Zugangsdaten des Agenten: Bereich (global oder Projekt) und Name, nie der Wert
+    const scope = pattern[1] === "projects" ? decode(actual[2] ?? "") : "global";
+    return { type: "agent-secret", id: `${scope}/${decode(actual[agentIdx + 1] ?? "")}`.slice(0, 200) };
   }
   pattern.forEach((part, i) => {
     if (part === "*") target = { type: root, id: decode(actual.slice(i).join("/")) };
