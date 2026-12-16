@@ -38,6 +38,8 @@ services:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       # Bot-Token für das Plugin chat-discord (Aufgaben aus dem Chat, Entscheidung 0042); leer = Plugin ohne Zugang
       DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN:-}
+      # Zugangs-Token des Matrix-Bot-Kontos für das Plugin chat-matrix (Entscheidung 0042); leer = Plugin ohne Zugang
+      MATRIX_ACCESS_TOKEN: ${MATRIX_ACCESS_TOKEN:-}
       # Bot-Token und App-Token (Socket Mode) für das Plugin chat-slack (Entscheidung 0042); leer = Plugin ohne Zugang
       SLACK_BOT_TOKEN: ${SLACK_BOT_TOKEN:-}
       SLACK_APP_TOKEN: ${SLACK_APP_TOKEN:-}

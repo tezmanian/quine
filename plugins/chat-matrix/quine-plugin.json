@@ -1,0 +1,51 @@
+{
+  "name": "@quine/plugin-chat-matrix",
+  "version": "0.1.0",
+  "extensionPoint": "trigger",
+  "displayName": "Chat: Matrix",
+  "description": "Aufgaben aus Matrix: Bot-Konto per Client-Server-API (/sync, ohne öffentliche Adresse), Antworten als Reply, Freigabe per Wort (Entscheidung 0042, Baustein E)",
+  "permissions": {
+    "network": [],
+    "secrets": [
+      "MATRIX_ACCESS_TOKEN"
+    ]
+  },
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "homeserverUrl": {
+        "type": "string",
+        "pattern": "^(https://[^\\s/?#@]+(/[^\\s?#]*)?|http://(localhost|127\\.0\\.0\\.1)(:[0-9]+)?(/[^\\s?#]*)?)?$",
+        "default": "",
+        "description": "Basis-Adresse des Homeservers, z. B. https://matrix.example.org (https; http nur für localhost). Leer: das Plugin ist nicht eingerichtet und fragt nichts ab. Der Host dieser Adresse ist die Netzfreigabe des Plugins (permissions.network bleibt leer); nur Admins setzen sie in plugins.json."
+      },
+      "syncTimeoutSeconds": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 60,
+        "default": 30,
+        "description": "Wartezeit einer Abfrage (/sync, Sekunden). Die Abfrage kehrt früher zurück, sobald es etwas gibt."
+      },
+      "maxBackoffSeconds": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 600,
+        "default": 60,
+        "description": "Längste Pause nach einem Fehler des Homeservers (Sekunden); sie verdoppelt sich ab einer Sekunde. Bei Ratenbegrenzung (M_LIMIT_EXCEEDED) gilt die Angabe des Servers."
+      },
+      "botUserId": {
+        "type": "string",
+        "pattern": "^(@[^\\s:@]{1,100}:[^\\s@]{1,100})?$",
+        "default": "",
+        "description": "Matrix-ID des Bot-Kontos (@bot:example.org). Leer: das Plugin fragt sie beim Start per /account/whoami ab."
+      },
+      "notifyRoomId": {
+        "type": "string",
+        "pattern": "^(![^\\s|]{1,200})?$",
+        "default": "",
+        "description": "Raum-ID (!abc:example.org), an die Benachrichtigungen (Notifier) gehen. Leer: das Plugin sendet keine allgemeinen Benachrichtigungen; Antworten im Thread einer Aufgabe gehen immer in deren Raum."
+      }
+    },
+    "additionalProperties": false
+  }
+}
