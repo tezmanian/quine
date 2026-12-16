@@ -6,6 +6,7 @@ Jede `.jsonl`-Datei ist die stdout-Ausgabe eines Laufs, eine JSON-Zeile je Ereig
 | --- | --- |
 | `real-not-logged-in.jsonl` | **Aufgezeichnet** mit Claude Code 2.1.330 (Image `quine-sandbox:latest`) am 2026-12-06, ohne Token. Exitcode 1. |
 | `real-invalid-token.jsonl` | **Aufgezeichnet** am 2026-12-06 mit einem ungültigen Token (`sk-ant-oat01-UNGUELTIG-…`, absichtlich falsch). Zeigt `system/api_retry` und den 401-Fehler. Exitcode 1. |
+| `real-init-with-worktree-agent.jsonl`, `real-init-worktree-hidden.jsonl` | **Aufgezeichnet** mit Claude Code 2.1.330 am 2026-12-16, ohne Token, jeweils nur die erste Zeile (`system/init`) von `claude -p --output-format stream-json --verbose --setting-sources project` in einem Repo mit `.claude/agents/pr-agent.md`: einmal mit der Definition im Arbeitsbaum (`pr-agent` steht in `agents`), einmal nach dem Ausblenden (steht nicht darin). Beleg für Entscheidung 0049, Baustein A. |
 | alle übrigen | **Nachgebaut** nach dem dokumentierten Format des Streams (Felder wie in den echten Aufnahmen, Inhalte erfunden). Sie sind **keine** Aufnahmen. Sobald der Betreiber einen echten Lauf gemacht hat (`scripts/try-run.ts`, siehe `VERIFIED.md`), sollen sie durch echte Aufnahmen ersetzt werden. |
 
 Die echten Aufnahmen enthalten nur Testdaten (zufällige UUIDs, kein gültiges Token). Die Dateien `*.stderr` sind die zugehörigen Fehlerausgaben (leer).

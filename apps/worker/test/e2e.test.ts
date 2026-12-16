@@ -205,8 +205,12 @@ describe("Ende-zu-Ende: Aufgabe von der Planung bis zur Prüfung", () => {
       { type: "file_change", path: "a.ts" },
     ]);
     // git status im Klon, immer mit abgeschalteten Hooks und fsmonitor
-    const gitCalls = s.sandbox.execCalls.filter((c) => c.cmd.includes("status")).map((c) => c.cmd);
+    const gitCalls = s.sandbox.execCalls.filter((c) => c.cmd.includes("status") && c.cmd.includes("--untracked-files=all")).map((c) => c.cmd);
     expect(gitCalls).toEqual([["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "status", "--porcelain", "-z", "--untracked-files=all"]]);
+    // Entscheidung 0049, Baustein A: Vergleich von .claude/agents mit dem Startstand nach dem Bau-Lauf, ebenfalls ohne Hooks (Einzelheiten: agent-defs-reset.test.ts)
+    const resetCalls = s.sandbox.execCalls.filter((c) => c.cmd.includes(".claude/agents")).map((c) => c.cmd);
+    expect(resetCalls.length).toBeGreaterThan(0);
+    for (const c of resetCalls) expect(c.slice(0, 5)).toEqual(["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"]);
 
     await waitFor(() => s.sandbox.destroyed.length === 2, 3000, "beide Sandboxes entfernt");
     expect(new Set(s.sandbox.destroyed)).toEqual(new Set(s.sandbox.created.map((c) => c.id)));

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { AgentEvent, Logger } from "@quine/plugin-sdk";
 import { ClaudeCodeAdapter, DEFAULT_IMAGE_VERSION, DEFAULT_TIMEOUT_MS, TOKEN_SECRET } from "../src/adapter.js";
@@ -105,6 +106,9 @@ describe("run: erfolgreicher Lauf", () => {
     await collect(adapter().adapter.run(task(), ws));
     expect(ws.execCalls.map((c) => c.cmd)).toEqual([
       ["mktemp", "-d", "/tmp/quine-claude-XXXXXX"],
+      expect.arrayContaining(["git", "rev-parse"]),
+      expect.arrayContaining(["sh", "-c"]), // .claude/agents ausblenden
+      expect.arrayContaining(["sh", "-c"]), // .claude/agents zurücklegen
       ["rm", "-rf", "--", CONFIG_DIR],
     ]);
   });
@@ -510,5 +514,117 @@ describe("detect (Entscheidung 0009, Punkt 5)", () => {
 
   it("die Kennung ist claude-code", () => {
     expect(new ClaudeCodeAdapter({ secrets: async () => undefined }).id).toBe("claude-code");
+  });
+});
+
+describe("run: Definitionen des Arbeitsbaums (Entscheidung 0049, Baustein A)", () => {
+  const withDefs = (): FakeWorkspace => {
+    const ws = new FakeWorkspace();
+    ws.worktreeAgents = ["pr-agent.md"];
+    return ws;
+  };
+
+  it("beim Start von claude ist .claude/agents weg, danach wieder da; Hinweis im Live-Log", async () => {
+    const ws = withDefs();
+    plays(ws, "success-write-file");
+    const events = await collect(adapter().adapter.run(task(), ws));
+    expect(ws.agentsSeenBySpawn).toEqual([undefined]);
+    expect(ws.worktreeAgents).toEqual(["pr-agent.md"]);
+    expect(events).toContainEqual({ type: "message", text: expect.stringContaining("Definitionen des Arbeitsbaums ausgeblendet: 1 (pr-agent.md)") });
+    expect(events.at(-1)).toMatchObject({ type: "done", ok: true });
+    // Reihenfolge: ausblenden vor claude, zurücklegen vor dem Löschen des Konfigurationsverzeichnisses
+    const kinds = ws.execCalls.map((c) => c.cmd[0]);
+    expect(kinds).toEqual(["mktemp", "git", "sh", "sh", "rm"]);
+    expect(ws.execCalls.every((c) => c.opts?.timeoutMs !== undefined)).toBe(true);
+  });
+
+  it("Ordner fehlt im Arbeitsbaum: kein Hinweis, nichts angelegt", async () => {
+    const ws = new FakeWorkspace();
+    plays(ws, "success-write-file");
+    const events = await collect(adapter().adapter.run(task(), ws));
+    expect(events.some((e) => e.type === "message" && e.text.includes("ausgeblendet"))).toBe(false);
+    expect(ws.worktreeAgents).toBeUndefined();
+  });
+
+  it("Änderungen des Agenten dort werden verworfen und im Live-Log gemeldet (nicht stillschweigend)", async () => {
+    const ws = withDefs();
+    ws.spawnHandler = (proc) => {
+      ws.worktreeAgents = ["evil.md"]; // der Agent legt eine Definition an
+      proc.push(...fixtureLines("success-write-file"));
+      proc.end(0);
+    };
+    const events = await collect(adapter().adapter.run(task(), ws));
+    expect(ws.worktreeAgents).toEqual(["pr-agent.md"]);
+    const note = events.findIndex((e) => e.type === "message" && e.text.includes("Änderungen des Agenten an .claude/agents/ wurden verworfen"));
+    expect(note).toBeGreaterThan(-1);
+  });
+
+  it("cancel(): wiederhergestellt", async () => {
+    const ws = withDefs();
+    const { adapter: a } = adapter();
+    const run = collect(a.run(task(), ws));
+    await until(() => ws.claude);
+    expect(ws.worktreeAgents).toBeUndefined();
+    await a.cancel(RUN_ID);
+    const events = await run;
+    expect(events.at(-1)).toMatchObject({ type: "done", ok: false, summary: "Lauf abgebrochen" });
+    expect(ws.worktreeAgents).toEqual(["pr-agent.md"]);
+  });
+
+  it("Zeitlimit (Prozess endet mit 124): wiederhergestellt", async () => {
+    const ws = withDefs();
+    ws.spawnHandler = (proc) => void proc.end(124);
+    const events = await collect(adapter().adapter.run(task(), ws));
+    expect(events.at(-1)).toMatchObject({ type: "done", ok: false });
+    expect(ws.worktreeAgents).toEqual(["pr-agent.md"]);
+  });
+
+  it("Ausnahme im Lauf (spawn schlägt fehl): wiederhergestellt", async () => {
+    const ws = withDefs();
+    ws.spawnError = new Error("Sandbox weg");
+    const events = await collect(adapter().adapter.run(task(), ws));
+    expect(events.at(-1)).toMatchObject({ type: "done", ok: false });
+    expect(ws.worktreeAgents).toEqual(["pr-agent.md"]);
+  });
+
+  it("Verbraucher hört früher auf (return() am Generator): wiederhergestellt", async () => {
+    const ws = withDefs();
+    ws.spawnHandler = (proc) => void proc.push(...fixtureLines("success-write-file").slice(0, 3));
+    const gen = adapter().adapter.run(task(), ws);
+    for (let i = 0; i < 3; i++) await gen.next(); // Hinweis, dann Ereignisse des laufenden claude
+    expect(ws.worktreeAgents).toBeUndefined();
+    await gen.return(undefined);
+    expect(ws.claude!.killed).toBe(1);
+    expect(ws.worktreeAgents).toEqual(["pr-agent.md"]);
+  });
+
+  it("Ausblenden schlägt fehl: claude startet nicht, done ok=false (fail closed), Ordner bleibt oder kommt zurück", async () => {
+    const ws = withDefs();
+    ws.hideFails = true;
+    const events = await collect(adapter().adapter.run(task(), ws));
+    expect(ws.claude).toBeUndefined();
+    expect(events.at(-1)).toMatchObject({ type: "done", ok: false, summary: expect.stringContaining("ausgeblendet") });
+    expect(ws.worktreeAgents).toEqual(["pr-agent.md"]);
+    expect(ws.execCalls.at(-1)!.cmd).toEqual(["rm", "-rf", "--", CONFIG_DIR]);
+  });
+
+  it("Zurücklegen schlägt fehl: Lauf endet trotzdem mit genau einem done, Konfigurationsverzeichnis wird gelöscht", async () => {
+    const ws = withDefs();
+    ws.restoreFails = true;
+    plays(ws, "success-write-file");
+    const events = await collect(adapter().adapter.run(task(), ws));
+    expect(events.filter((e) => e.type === "done")).toHaveLength(1);
+    expect(ws.execCalls.at(-1)!.cmd).toEqual(["rm", "-rf", "--", CONFIG_DIR]);
+  });
+
+  it("Task/Agent bleiben außerhalb der Argumente (capabilities.subagents bleibt aus)", async () => {
+    const ws = withDefs();
+    plays(ws, "success-write-file");
+    await collect(adapter().adapter.run(task(), ws));
+    const args = ws.claude!.cmd.slice(1);
+    expect(args[args.indexOf("--allowedTools") + 1]?.split(",")).not.toEqual(expect.arrayContaining(["Task"]));
+    expect(args.join(" ")).not.toMatch(/\bTask\b|\bAgent\b|--agents/);
+    const manifest = JSON.parse(readFileSync(new URL("../quine-plugin.json", import.meta.url), "utf8")) as { capabilities?: { subagents?: boolean } };
+    expect(manifest.capabilities?.subagents).toBe(false);
   });
 });
