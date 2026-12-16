@@ -1,4 +1,5 @@
 import type { AgentAdapter, AgentEvent, AgentTask, Id, Logger, SpawnedProcess, Workspace } from "@quine/plugin-sdk";
+import { hideWorktreeAgents, restoreWorktreeAgents, type HiddenAgents, type RestoreResult } from "./agent-defs.js";
 import { ArgumentError, READ_TOOLS_MARKER, buildClaudeArgs, buildEnv, isUuid, mcpConfigJson } from "./args.js";
 import { probeMcpTools, type McpProbeResult } from "./mcp-probe.js";
 import { prepareSkills } from "./skills.js";
@@ -24,6 +25,8 @@ interface RunEntry {
   proc?: SpawnedProcess;
   cancelled: boolean;
 }
+
+const AGENTS_DISCARDED_NOTE = "Subagents: Änderungen des Agenten an .claude/agents/ wurden verworfen (Definitionen des Arbeitsbaums wirken nie, Entscheidung 0049)";
 
 const quiet: Logger = { debug() {}, info() {}, warn() {}, error() {} };
 
@@ -74,6 +77,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     const entry: RunEntry = { cancelled: false };
     let configDir: string | undefined;
     let proc: SpawnedProcess | undefined;
+    let hidden: HiddenAgents | undefined;
     const failed = (summary: string): AgentEvent => ({ type: "done", ok: false, summary: redact(summary) });
 
     try {
@@ -94,6 +98,13 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       const mcpConfig = servers === 0 ? mcpConfigJson({}) : await writeMcpConfig(ws, configDir, mcpConfigJson(task.mcpServers));
       if (entry.cancelled) return void (yield failed("Lauf abgebrochen"));
 
+      // Definitionen des Arbeitsbaums ausblenden (Entscheidung 0049, Baustein A); schlägt das fehl, startet der Lauf nicht (fail closed).
+      // Das Handle steht vor dem Aufruf fest (konservativ: „vorhanden“), damit das `finally` auch ein halb gelungenes Verschieben zurücklegt.
+      hidden = { configDir, present: true, names: [], restored: false };
+      hidden = await hideWorktreeAgents(ws, configDir);
+      if (hidden.present) yield { type: "message", text: `Subagents: Definitionen des Arbeitsbaums ausgeblendet: ${hidden.names.length}${hidden.names.length > 0 ? ` (${redact(hidden.names.join(", "))})` : ""}` };
+      if (entry.cancelled) return void (yield failed("Lauf abgebrochen"));
+
       // Skills aus dem Standard-Branch (Entscheidung 0029, Baustein B); schlägt etwas fehl, gilt none (fail closed)
       const skills = await prepareSkills(ws, configDir, task.skills);
       for (const note of skills.notes) yield { type: "message", text: `Skills: ${redact(note)}` };
@@ -109,9 +120,9 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       }
       if (entry.cancelled) return void (yield failed("Lauf abgebrochen"));
 
-      // Subagents (Entscheidung 0036 E): bleiben gesperrt. Definitionen aus `.claude/agents/` des Arbeitsbaums lädt die CLI 2.1.330
-      // trotz `--setting-sources project` und nichts blendet sie aus (VERIFIED.md); solange das so ist, gibt das Plugin `Task` nie frei
-      // (`capabilities.subagents` = false). Das Feld `AgentTask.subagents` des Workers wird bewusst nicht ausgewertet.
+      // Subagents (Entscheidung 0036 E, 0049): bleiben gesperrt. Die Definitionen des Arbeitsbaums sind seit Baustein A ausgeblendet (oben),
+      // der Nachweis über `init.agents` und die Sperre `Agent(<name>)` steht aber noch aus (VERIFIED.md); bis A–C gemergt und belegt sind, gibt das
+      // Plugin `Task`/`Agent` nie frei (`capabilities.subagents` = false). Das Feld `AgentTask.subagents` des Workers wird bewusst nicht ausgewertet.
       if ((task as AgentTask & { subagents?: unknown }).subagents !== undefined) yield { type: "message", text: "Subagents: vom Plugin nicht unterstützt, das Werkzeug bleibt gesperrt" };
       const args = buildClaudeArgs(task, mcpConfig, skills.args, readOnly);
       this.log.info("Claude-Code-Lauf startet", { runId: task.runId, phase: task.phase, mcpServers: servers, model: task.model, effort: task.effort, skills: task.skills?.mode, skillNames: skills.args?.names?.length });
@@ -127,7 +138,11 @@ export class ClaudeCodeAdapter implements AgentAdapter {
         }
       }
       const { code } = await proc.wait();
-      for (const event of translator.finish({ exitCode: code, stderr: redact(proc.stderr()), cancelled: entry.cancelled })) yield event;
+      const finish = translator.finish({ exitCode: code, stderr: redact(proc.stderr()), cancelled: entry.cancelled });
+      // Zurücklegen vor dem `done`, damit der Worker nie einen Arbeitsbaum ohne Definitionen sieht; Änderungen des Agenten dort stehen im Live-Log
+      const restored = await this.restoreAgents(ws, hidden);
+      if (restored?.discarded) yield { type: "message", text: AGENTS_DISCARDED_NOTE };
+      for (const event of finish) yield event;
     } catch (error) {
       const message = error instanceof ArgumentError || error instanceof Error ? error.message : String(error);
       this.log.warn("Claude-Code-Lauf fehlgeschlagen", { runId: task.runId, message: redact(message) });
@@ -136,7 +151,22 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       this.runs.delete(task.runId);
       // Ein Verbraucher, der früher aufhört, lässt den Prozess nicht weiterlaufen.
       if (proc) await proc.kill().catch(() => undefined);
+      // Auch bei Abbruch, Zeitlimit, Ausnahme und vorzeitigem Ende des Verbrauchers (idempotent)
+      await this.restoreAgents(ws, hidden);
       if (configDir) await ws.exec(["rm", "-rf", "--", configDir], { timeoutMs: 30_000 }).catch(() => undefined);
+    }
+  }
+
+  /** Legt `.claude/agents` zurück; ein Fehler wird nur geloggt (der Worker setzt vor Commit und Push zusätzlich zurück). */
+  private async restoreAgents(ws: Workspace, hidden: HiddenAgents | undefined): Promise<RestoreResult | undefined> {
+    if (hidden === undefined || hidden.restored) return undefined;
+    try {
+      const r = await restoreWorktreeAgents(ws, hidden);
+      if (r.discarded) this.log.warn(AGENTS_DISCARDED_NOTE, {});
+      return r;
+    } catch (error) {
+      this.log.error("Definitionen des Arbeitsbaums konnten nicht wiederhergestellt werden", { message: error instanceof Error ? error.message.slice(0, 200) : "unbekannt" });
+      return undefined;
     }
   }
 

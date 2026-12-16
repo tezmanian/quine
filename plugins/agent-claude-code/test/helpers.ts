@@ -133,15 +133,41 @@ export class FakeWorkspace implements Workspace {
   branch = "quine/test";
   execCalls: ExecCall[] = [];
   spawns: FakeProcess[] = [];
-  /** Antwort auf exec; Standard: `mktemp` liefert ein Verzeichnis, alles andere gelingt */
+  /** Dateien in `.claude/agents` des Arbeitsbaums (`undefined`: Ordner fehlt, Standard); Tests zu Subagents setzen z. B. `["pr-agent.md"]` */
+  worktreeAgents: string[] | undefined = undefined;
+  /** Wohin das Plugin den Ordner verschoben hat (Konfigurationsverzeichnis) */
+  hiddenAgents: string[] | undefined;
+  /** Das Ausblenden schlägt fehl (Exitcode 1) */
+  hideFails = false;
+  /** Das Zurücklegen schlägt fehl (Exitcode 1) */
+  restoreFails = false;
+  /** Zustand von `.claude/agents` zu jedem Start eines Prozesses (zeigt, was `claude` sah) */
+  agentsSeenBySpawn: Array<string[] | undefined> = [];
+  /** Antwort auf exec (außer Aus- und Einblenden von `.claude/agents`, das nachgebildet wird); Standard: `mktemp` liefert ein Verzeichnis, alles andere gelingt */
   execHandler: (cmd: string[]) => ExecResult | Promise<ExecResult> = (cmd) =>
     cmd[0] === "mktemp" ? { code: 0, stdout: "/tmp/quine-claude-aB3dEf\n", stderr: "" } : { code: 0, stdout: "", stderr: "" };
+
+  private agentsScript(cmd: string[]): ExecResult {
+    if (cmd[2]?.includes("echo present")) {
+      if (this.hideFails) return { code: 1, stdout: "", stderr: "mv: Fehler" };
+      if (this.worktreeAgents === undefined) return { code: 0, stdout: "absent\n", stderr: "" };
+      this.hiddenAgents = this.worktreeAgents;
+      this.worktreeAgents = undefined;
+      return { code: 0, stdout: `present\n${this.hiddenAgents.join("\n")}\n`, stderr: "" };
+    }
+    if (this.restoreFails) return { code: 1, stdout: "", stderr: "rm: Fehler" };
+    const changed = this.worktreeAgents !== undefined;
+    if (this.hiddenAgents !== undefined) this.worktreeAgents = this.hiddenAgents;
+    this.hiddenAgents = undefined;
+    return { code: 0, stdout: changed ? "yes\n" : "no\n", stderr: "" };
+  }
   /** Bestimmt, was ein gestarteter Prozess tut; Standard: nichts (der Test steuert ihn über `spawns`) */
   spawnHandler: (proc: FakeProcess) => void = () => undefined;
   spawnError: Error | undefined;
 
   async exec(cmd: string[], opts?: { timeoutMs?: number }): Promise<ExecResult> {
     this.execCalls.push({ cmd: [...cmd], opts });
+    if (cmd[0] === "sh" && cmd[1] === "-c" && cmd.includes(".claude/agents")) return this.agentsScript(cmd);
     return this.execHandler(cmd);
   }
 
@@ -149,6 +175,7 @@ export class FakeWorkspace implements Workspace {
     if (this.spawnError) throw this.spawnError;
     const proc = new FakeProcess([...cmd], { ...opts });
     this.spawns.push(proc);
+    if (cmd[0] === "claude") this.agentsSeenBySpawn.push(this.worktreeAgents);
     // Hilfsprozesse (z. B. cat > mcp.json) enden von selbst
     if (cmd[0] === "sh") queueMicrotask(() => proc.end(0));
     else this.spawnHandler(proc);
@@ -179,4 +206,24 @@ export async function until<T>(fn: () => T | undefined, ms = 2000): Promise<T> {
     if (Date.now() - start > ms) throw new Error("until: Zeit abgelaufen");
     await sleep(5);
   }
+}
+
+/** Workspace über echte Shell im Temp-Ordner: Die Skripte des Plugins laufen wirklich (sh, mv, git). */
+export function realWorkspace(path: string): Workspace {
+  return {
+    path,
+    branch: "quine/test",
+    exec: async (cmd) => {
+      try {
+        const { stdout, stderr } = await promisify(execFile)(cmd[0]!, cmd.slice(1), { cwd: path, encoding: "utf8" });
+        return { code: 0, stdout, stderr };
+      } catch (error) {
+        const e = error as { code?: number; stdout?: string; stderr?: string };
+        return { code: typeof e.code === "number" ? e.code : 1, stdout: e.stdout ?? "", stderr: e.stderr ?? "" };
+      }
+    },
+    spawn: () => {
+      throw new Error("nicht benutzt");
+    },
+  };
 }

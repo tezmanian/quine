@@ -230,12 +230,12 @@ describe("Adapter mit Skills", () => {
   const TOKEN = "sk-ant-oat01-test-token-0000";
   const make = (): ClaudeCodeAdapter => new ClaudeCodeAdapter({ secrets: async (n) => (n === "CLAUDE_CODE_OAUTH_TOKEN" ? TOKEN : undefined) });
 
-  it("none: claude bekommt --disable-slash-commands; nur mktemp und rm als exec", async () => {
+  it("none: claude bekommt --disable-slash-commands; nur mktemp, rm und das Aus- und Einblenden von .claude/agents als exec", async () => {
     const ws = new FakeWorkspace();
     plays(ws, "success-write-file");
     await collect(make().run(task({ skills: { mode: "none" } }), ws));
     expect(ws.claude!.cmd).toContain("--disable-slash-commands");
-    expect(ws.execCalls.map((c) => c.cmd[0])).toEqual(["mktemp", "rm"]);
+    expect(ws.execCalls.map((c) => c.cmd[0])).toEqual(["mktemp", "sh", "sh", "rm"]); // sh: .claude/agents aus- und einblenden
   });
 
   it("all: Plugin aus dem Standard-Branch angelegt, in der Befehlszeile; danach mit dem Konfigurationsverzeichnis gelöscht", async () => {
@@ -250,7 +250,7 @@ describe("Adapter mit Skills", () => {
     const cmd = ws.claude!.cmd;
     expect(cmd[cmd.indexOf("--plugin-dir") + 1]).toBe("/tmp/quine-claude-aB3dEf/skills-plugin");
     expect(cmd[cmd.indexOf("--allowedTools") + 1]).toContain("Skill(quine-skills:lint)");
-    const archive = ws.execCalls.find((c) => c.cmd[0] === "sh")!.cmd;
+    const archive = ws.execCalls.find((c) => c.cmd[0] === "sh" && c.cmd.includes(SKILLS_REF))!.cmd;
     expect(archive).toContain(SKILLS_REF);
     expect(archive.at(-1)).toBe(".claude/skills/lint/SKILL.md");
     expect(ws.execCalls.at(-1)!.cmd).toEqual(["rm", "-rf", "--", "/tmp/quine-claude-aB3dEf"]);
