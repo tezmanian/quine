@@ -100,7 +100,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
 
       // Definitionen des Arbeitsbaums ausblenden (Entscheidung 0049, Baustein A); schlägt das fehl, startet der Lauf nicht (fail closed).
       // Das Handle steht vor dem Aufruf fest (konservativ: „vorhanden“), damit das `finally` auch ein halb gelungenes Verschieben zurücklegt.
-      hidden = { configDir, present: true, names: [], restored: false };
+      hidden = { configDir, present: true, names: [], restored: false, unconfirmed: true };
       hidden = await hideWorktreeAgents(ws, configDir);
       if (hidden.present) yield { type: "message", text: `Subagents: Definitionen des Arbeitsbaums ausgeblendet: ${hidden.names.length}${hidden.names.length > 0 ? ` (${redact(hidden.names.join(", "))})` : ""}` };
       if (entry.cancelled) return void (yield failed("Lauf abgebrochen"));

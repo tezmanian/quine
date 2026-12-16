@@ -106,6 +106,7 @@ describe("run: erfolgreicher Lauf", () => {
     await collect(adapter().adapter.run(task(), ws));
     expect(ws.execCalls.map((c) => c.cmd)).toEqual([
       ["mktemp", "-d", "/tmp/quine-claude-XXXXXX"],
+      expect.arrayContaining(["git", "rev-parse"]),
       expect.arrayContaining(["sh", "-c"]), // .claude/agents ausblenden
       expect.arrayContaining(["sh", "-c"]), // .claude/agents zurücklegen
       ["rm", "-rf", "--", CONFIG_DIR],
@@ -533,7 +534,7 @@ describe("run: Definitionen des Arbeitsbaums (Entscheidung 0049, Baustein A)", (
     expect(events.at(-1)).toMatchObject({ type: "done", ok: true });
     // Reihenfolge: ausblenden vor claude, zurücklegen vor dem Löschen des Konfigurationsverzeichnisses
     const kinds = ws.execCalls.map((c) => c.cmd[0]);
-    expect(kinds).toEqual(["mktemp", "sh", "sh", "rm"]);
+    expect(kinds).toEqual(["mktemp", "git", "sh", "sh", "rm"]);
     expect(ws.execCalls.every((c) => c.opts?.timeoutMs !== undefined)).toBe(true);
   });
 

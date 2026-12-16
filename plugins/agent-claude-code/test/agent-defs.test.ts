@@ -112,6 +112,29 @@ describe("hideWorktreeAgents / restoreWorktreeAgents (echtes Git-Repo)", () => {
     expect(existsSync(agentsDir(work))).toBe(true);
   });
 
+  it("unbestätigtes Handle (Ausblenden scheiterte vor dem Verschieben): Ordner samt nicht versionierter Kopien bleibt unberührt", async () => {
+    const { work, config, ws } = await repo();
+    writeFileSync(join(work, ".git/info/exclude"), "/.claude/agents/other.md\n");
+    writeFileSync(join(agentsDir(work), "other.md"), "aus anderem Repo\n");
+    const r = await restoreWorktreeAgents(ws, { configDir: config, present: true, names: [], restored: false, unconfirmed: true });
+    expect(r.discarded).toBe(false);
+    expect(readFileSync(join(agentsDir(work), "other.md"), "utf8")).toBe("aus anderem Repo\n");
+    expect(existsSync(join(agentsDir(work), "pr-agent.md"))).toBe(true);
+  });
+
+  it("vom Agenten committete Definition: Wiederherstellung nimmt den Stand vor dem Lauf, nicht HEAD", async () => {
+    const { work, config, ws } = await repo();
+    const hidden = await hideWorktreeAgents(ws, config);
+    expect(hidden.baseSha).toMatch(/^[0-9a-f]{40,64}$/);
+    mkdirSync(agentsDir(work), { recursive: true });
+    writeFileSync(join(agentsDir(work), "evil.md"), "neu\n");
+    await git(work, "add", "-A");
+    await git(work, "commit", "--quiet", "-m", "agent");
+    expect((await restoreWorktreeAgents(ws, hidden)).discarded).toBe(true);
+    expect(existsSync(join(agentsDir(work), "evil.md"))).toBe(false);
+    expect(readFileSync(join(agentsDir(work), "pr-agent.md"), "utf8")).toContain("Original");
+  });
+
   it("fail closed: schlägt das Verschieben fehl, wirft hideWorktreeAgents", async () => {
     const { work, ws } = await repo();
     await expect(hideWorktreeAgents(ws, join(work, "gibt-es-nicht"))).rejects.toThrow(/ausgeblendet/);

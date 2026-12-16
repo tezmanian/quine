@@ -235,7 +235,7 @@ describe("Adapter mit Skills", () => {
     plays(ws, "success-write-file");
     await collect(make().run(task({ skills: { mode: "none" } }), ws));
     expect(ws.claude!.cmd).toContain("--disable-slash-commands");
-    expect(ws.execCalls.map((c) => c.cmd[0])).toEqual(["mktemp", "sh", "sh", "rm"]); // sh: .claude/agents aus- und einblenden
+    expect(ws.execCalls.map((c) => c.cmd[0])).toEqual(["mktemp", "git", "sh", "sh", "rm"]); // sh: .claude/agents aus- und einblenden
   });
 
   it("all: Plugin aus dem Standard-Branch angelegt, in der Befehlszeile; danach mit dem Konfigurationsverzeichnis gelöscht", async () => {

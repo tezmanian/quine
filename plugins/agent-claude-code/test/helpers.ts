@@ -156,6 +156,8 @@ export class FakeWorkspace implements Workspace {
       return { code: 0, stdout: `present\n${this.hiddenAgents.join("\n")}\n`, stderr: "" };
     }
     if (this.restoreFails) return { code: 1, stdout: "", stderr: "rm: Fehler" };
+    // Unbestätigtes Handle ohne verschobenes Original: Das Verschieben lief nicht, der Ordner bleibt unberührt
+    if (cmd[9] === "yes" && this.hiddenAgents === undefined) return { code: 0, stdout: "no\n", stderr: "" };
     const changed = this.worktreeAgents !== undefined;
     if (this.hiddenAgents !== undefined) this.worktreeAgents = this.hiddenAgents;
     this.hiddenAgents = undefined;
