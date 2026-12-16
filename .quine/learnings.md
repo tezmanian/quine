@@ -94,3 +94,41 @@ Tracker plugin providers must pass through server-allowed labels (allowedLabels,
 - Belege: E194, E196, E195
 
 When changing job completion handling, enumerate all combinations (job kind, push or not, PR exists or not, fix outcome, proposal) and give each a defined end state with a test via complete, so no task stays stuck or fails wrongly.
+
+### chat-plugin-reply-anchor
+- Rollen: implementer, reviewer
+- Pfad: plugins/chat-*/**
+- Seit: 2026-12-16
+- Belege: E251, E255, E259, E260, E261, E263
+
+Chat plugins must set replyTo/trigger refs to a message the server has actually linked to the task (not thread root or any later mention); handle fallback replies and unlinked first commands; test via ChatService wiring.
+
+### gating-needs-resolver
+- Rollen: planner, implementer, reviewer
+- Seit: 2026-12-16
+- Belege: E228, E230, E231
+
+When gating an action on pending work (open findings, pending orders, fix runs), check every source (pendingOrders, fix-mode fallback, exhausted rounds, group-PR secondary repos) and ensure something resolves the wait; test each branch.
+
+### no-push-after-failed-second-pass
+- Rollen: implementer, reviewer
+- Pfad: apps/worker/**
+- Seit: 2026-12-16
+- Belege: E242, E249
+
+If a follow-up agent pass (plan check, fix) throws or fails, never push the half-changed clone: reset to the prior state or fail the run, report it truthfully, and test the failure path.
+
+### check-tasks-excluded-consistently
+- Rollen: implementer, reviewer
+- Pfad: apps/server/src/**
+- Seit: 2026-12-16
+- Belege: E233, E234, E241
+
+When a task kind/outcome is exempt (e.g. check tasks without PR), grep all consumers (claim, complete, cockpit stats, SPEC) and exclude it consistently; tests must prove each consumer.
+
+### validate-ids-in-paths
+- Rollen: implementer, reviewer
+- Seit: 2026-12-16
+- Belege: E232, E236, E237
+
+Validate externally supplied IDs (projectId etc.) before joining them into filesystem paths, but read-only/scheduler paths must treat an unsafe ID as 'nothing found' rather than throw; test both.
