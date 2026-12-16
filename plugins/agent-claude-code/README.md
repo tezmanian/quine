@@ -151,5 +151,5 @@ Ein Verbraucher, der die Schleife früher verlässt, beendet den Prozess ebenfal
 
 ## Prüfen
 
-- `pnpm --filter @quine/plugin-agent-claude-code test`: Übersetzung (echte und nachgebaute Streams), Aufruf, Adapter mit gefälschter Sandbox. Mit laufendem Docker zusätzlich `test/e2e-docker.test.ts`: der Adapter gegen die echte Sandbox mit einem Ersatz-`claude` (Skript).
+- `pnpm --filter @quine/plugin-agent-claude-code test`: Übersetzung (echte und nachgebaute Streams), Aufruf, Adapter mit gefälschter Sandbox. Mit laufendem Docker zusätzlich `test/e2e-docker.test.ts`: der Adapter gegen die echte Sandbox mit einem Ersatz-`claude` (Skript). Ist Docker oder das Image nicht lieferbar (z. B. Docker Hub 401/429; Fehlercodes `docker_unavailable`, `image_failed`, `create_failed` beim Warmup), wird dieser Test mit Warnung übersprungen (`test/docker-ready.ts`), andere Fehler bleiben rot.
 - **Echter Lauf** durch den Betreiber: `pnpm -r build && pnpm --filter @quine/plugin-agent-claude-code try-run` (siehe `scripts/try-run.ts` und `VERIFIED.md`).
