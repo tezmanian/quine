@@ -182,6 +182,13 @@ describe("chat.teams.publicUrl", () => {
     expect(teamsMessagingEndpoint("https://q.example.org/")).toBe("https://q.example.org/api/chat/teams/messages");
     expect(teamsMessagingEndpoint("https://q.example.org/quine//")).toBe("https://q.example.org/quine/api/chat/teams/messages");
   });
+
+  it("Einstellungsansicht nennt den Messaging-Endpunkt erst mit gesetzter Adresse", async () => {
+    const e = await env();
+    expect((await e.m.h.quine.settings.view()).teamsMessagingEndpoint).toBeUndefined();
+    await e.m.h.quine.settings.update({ "chat.teams.publicUrl": "https://quine.example.org/" });
+    expect((await e.m.h.quine.settings.view()).teamsMessagingEndpoint).toBe("https://quine.example.org/api/chat/teams/messages");
+  });
 });
 
 describe("eigener Port für den Teams-Eingang", () => {

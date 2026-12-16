@@ -311,6 +311,7 @@
     "sectionsLabel": "Abschnitte",
     "save": "Speichern",
     "saving": "Wird gespeichert …",
+    "teamsEndpoint": "Messaging-Endpunkt für die Bot-Registrierung: {endpoint}",
     "saveHint": "Neue Werte gelten ab dem nächsten Lauf, ohne Neustart.",
     "reset": "Zurücksetzen",
     "notSet": "nicht gesetzt",

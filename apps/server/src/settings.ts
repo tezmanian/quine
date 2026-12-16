@@ -2388,6 +2388,8 @@ export interface SettingsView {
   workerConcurrency: { ui: Record<Id, number>; default: number; min: number; max: number };
   /** Zuweisung: je Worker-Kennung die Projekte, die ihn ausdrücklich erlauben (auch Kennungen, die nie gemeldet haben) */
   workerAssignments: Record<string, Id[]>;
+  /** Messaging-Endpunkt für die Teams-Bot-Registrierung aus `chat.teams.publicUrl` (nur Anzeige); fehlt ohne Adresse */
+  teamsMessagingEndpoint?: string;
   /** Das Register ohne Schema (Typ und Grenzen stehen im Eintrag) */
   registry: PublicSettingDef[];
   sections: SettingsSectionDef[];
@@ -2542,7 +2544,15 @@ export class SettingsService {
       workerAssignments: this.workerAssignments(),
       registry: this.registry.map(publicDef),
       sections: SECTIONS.map((s) => ({ ...s })),
+      ...this.teamsEndpoint(),
     };
+  }
+
+  /** Messaging-Endpunkt aus `chat.teams.publicUrl` (nur Anzeige); leer ohne Adresse */
+  private teamsEndpoint(): { teamsMessagingEndpoint?: string } {
+    const value = this.state.global["chat.teams.publicUrl"];
+    const endpoint = typeof value === "string" ? teamsMessagingEndpoint(value) : undefined;
+    return endpoint === undefined ? {} : { teamsMessagingEndpoint: endpoint };
   }
 
   /** Erlaubte Worker des Projekts (wirksamer Wert von `workers.allowed`); leer = jeder Worker */

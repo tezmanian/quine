@@ -311,6 +311,7 @@
     "sectionsLabel": "Sections",
     "save": "Save",
     "saving": "Saving …",
+    "teamsEndpoint": "Messaging endpoint for the bot registration: {endpoint}",
     "saveHint": "New values apply from the next run, without a restart.",
     "reset": "Reset",
     "notSet": "not set",
