@@ -268,7 +268,7 @@ docker compose ps                 # Zustand und Healthchecks
 - Docker-Socket = root auf dem Host (siehe oben). Die Sandbox-Grenzen (Egress-Proxy, keine Rechte, Limits) gelten unverändert.
 - Nur `web` (3000) und der WebSocket `/events` (3001) sind veröffentlicht; der Server ist sonst nur im Compose-Netz erreichbar. Datenbank-Volume nur am Server.
 - MCP-Zugang für Claude (Abschnitt 6c): eigener Port nur für `/mcp`, nicht veröffentlicht; persönliche API-Tokens statt `QUINE_UI_TOKEN`.
-- Keine Secrets ins Repo: `deploy/.env` ist durch `.gitignore` ausgeschlossen.
+- Keine Secrets ins Repo: `deploy/.env` ist durch `.gitignore` ausgeschlossen. Die Anmeldung der Coding-Agenten lässt sich statt in der `.env` in der Web-UI setzen (Abschnitt 6j).
 
 ## 6d. Konten im Ticket: gemeinsames Konto oder eigenes Bot-Konto
 
@@ -349,6 +349,31 @@ Entscheidung 0041, Baustein C. Das Plugin `tracker-gitlab-issues` ist **standard
 6. **Verbindungstest (Baustein E):** wie in Abschnitt 6e Punkt 10; die Plugin-Seite von `tracker-gitlab-issues` zeigt den Knopf ebenfalls.
 
 Prüfung gegen eine echte Instanz: `plugins/tracker-gitlab-issues/VERIFIED.md` (noch offen).
+
+## 6j. Zugangsdaten der Agenten in der Web-UI (`agentSecrets.*`)
+
+Entscheidung 0048, Bausteine A, C und D. Die Anmeldung der Coding-Agenten (z. B. `CLAUDE_CODE_OAUTH_TOKEN` für Claude Code, `CODEX_AUTH_JSON` für Codex) steht bisher in `deploy/.env`. Alternativ legt ein Administrator sie unter **Einstellungen → Agenten → „Zugangsdaten“** (`/admin/agents`) im verschlüsselten Tresor ab; je Projekt gibt es im Reiter „Agenten“ eine Überschreibung. Die Namen kommen aus den geladenen Agent-Plugins (`permissions.secrets`); es gibt keine eigene Liste. Ein Wert lässt sich nie anzeigen, nur setzen, ersetzen und löschen. Die Einstellung `agentSecrets.enabled` ist **standardmäßig aus**: Ohne sie ändert sich im Betrieb nichts.
+
+### Umstieg von der `.env`
+
+1. `QUINE_SECRETS_KEY` auf dem Server setzen (32 Byte, Base64 oder Hex; derselbe Schlüssel wie für die Geheimnisse der MCP-Server) und den Server neu starten. Ohne gültigen Schlüssel zeigt die Seite nur einen Hinweis, keine Eingabefelder.
+2. Den Wert in der Web-UI setzen (bei `CODEX_AUTH_JSON` den ganzen Inhalt der Datei `auth.json` einfügen).
+3. „Anmeldung testen“ ausführen (Grenzen siehe unten) und `agentSecrets.enabled` einschalten (Einstellungen, Abschnitt Sicherheit).
+4. Einen Lauf abwarten, der mit dem Wert aus der Web-UI funktioniert, und **erst dann** den Eintrag aus `deploy/.env` entfernen. Der Worker muss die Übernahme der Werte beherrschen (Baustein B der Entscheidung); bis dahin wirkt ein gesetzter Wert im Lauf noch nicht, die `.env` gilt weiter.
+
+Rangfolge: Wert des Projekts, dann der globale Wert (Bereich `agents`), dann die `.env` des Workers. Ein gelöschter Wert fällt sofort auf die nächste Quelle zurück, zuletzt auf die `.env`. Die Seite zeigt je Name die Quelle (Projekt, Global, `.env`, nicht gesetzt oder unbekannt, wenn kein Worker meldet, ob seine `.env` den Namen enthält) und wer wann zuletzt geändert hat.
+
+### Transport
+
+Der Server gibt die Werte nur beim Abholen eines Jobs aus und nur über einen sicheren Weg: **https** (hinter einem Proxy mit `QUINE_TRUST_PROXY` nach `X-Forwarded-Proto`) oder Loopback bzw. ein Name aus `agentSecrets.allowPlainHttpHosts` (Standard: Loopback und der Compose-Dienst `server`). Ein Proxy sollte `X-Forwarded-Proto` setzen; die Liste `allowPlainHttpHosts` eng halten. Bei unsicherem Transport gibt der Server nichts aus, der Worker nimmt die `.env` (Rückfall) und das Ticket bekommt einen Hinweis, welche Namen es gäbe. Die Antwort ist `Cache-Control: no-store`; Werte stehen nie in Logs, Audit, Ereignissen oder Fehlertexten.
+
+### Codex: Rückgabe und ein Job je Zugang
+
+`auth.json` erneuert sich im Lauf. Der Worker gibt die erneuerte Fassung einmal je Lauf zurück; der Server übernimmt sie nur, wenn der Stand noch der beim Abholen ausgegebene ist. Deshalb läuft je Zugang höchstens ein Job gleichzeitig mit diesem Wert; weitere Jobs nehmen die `.env`. Wer den Wert in der Web-UI ersetzt, während ein Job läuft, macht dessen Rückgabe wirkungslos (der neuere Stand gilt).
+
+### Grenzen von „Anmeldung testen“
+
+Der Knopf prüft **nur die Form** des gültigen Tresorwerts (nicht leer, bei `CODEX_AUTH_JSON` die Form von `auth.json`). Er fragt den Anbieter nicht, startet keinen Agenten und verbraucht keine Quota; ob die Anmeldung beim Anbieter gilt, zeigt erst ein Lauf. Ein Wert aus der `.env` ist für den Server nicht prüfbar. Das Ergebnis nennt nie den Wert, seine Länge oder eine Prüfsumme.
 
 ## 6b. Anmeldung mit eigenen Benutzern (auth-local)
 

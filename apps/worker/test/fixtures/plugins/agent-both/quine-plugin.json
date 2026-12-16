@@ -1,0 +1,1 @@
+{ "name": "@quine/plugin-agent-both", "version": "0.0.1", "extensionPoint": "agent", "displayName": "Agent mit zwei Pflicht-Secrets (nur für Tests)", "permissions": { "network": ["both.example.test"], "spawn": ["both-agent"], "secrets": ["BOTH_AGENT_A", "BOTH_AGENT_B"] } }

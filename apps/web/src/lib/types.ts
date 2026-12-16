@@ -675,6 +675,7 @@ export type UiActionName =
   | "manageMembers"
   | "configurePlugins"
   | "saveSettings"
+  | "configureAgentSecrets"
   | "configureAgents"
   | "configureNotifications"
   | "manageNotificationTemplates"
@@ -1089,6 +1090,35 @@ export interface SecretsView {
   /** `false`: kein gültiger `QUINE_SECRETS_KEY`, Geheimnisse lassen sich nicht anlegen */
   available: boolean;
   secrets: SecretMeta[];
+}
+
+/** Zugangsdaten eines Agenten (`GET /api/agent-secrets`, Entscheidung 0048): nur Name, Quelle und Metadaten; der Wert ist nirgends lesbar */
+export interface AgentSecretView {
+  name: string;
+  /** Agent-Plugins, die den Namen in `permissions.secrets` deklarieren */
+  plugins: string[];
+  /** Erneuert sich beim Lauf (z. B. `CODEX_AUTH_JSON`) */
+  rotating: boolean;
+  /** Quelle der gültigen Angabe */
+  source: "project" | "global" | "env" | "none";
+  /** `.env` laut Meldung des Workers */
+  env: "set" | "unset" | "unknown";
+  global: { updatedBy: string; updatedAt: string } | null;
+  overrides: { projectId: string; updatedBy: string; updatedAt: string }[];
+}
+
+export interface AgentSecretsView {
+  /** `false`: kein gültiger `QUINE_SECRETS_KEY` */
+  available: boolean;
+  /** Einstellung `agentSecrets.enabled` */
+  enabled: boolean;
+  secrets: AgentSecretView[];
+}
+
+/** Ergebnis von „Anmeldung testen“: nur Form geprüft (`format`), Wert aus `.env` (`env`, nicht prüfbar) oder nichts gesetzt (`none`) */
+export interface AgentSecretTestView {
+  ok: boolean;
+  mode: "format" | "env" | "none";
 }
 
 export interface McpToolInfo {

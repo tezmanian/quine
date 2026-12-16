@@ -1,0 +1,2 @@
+{"type":"init","timestamp":"2026-12-16T10:00:00.000Z","session_id":"01a26bc1-0000-7000-8000-0000000000bb","model":"gemini-2.5-pro"}
+{"type":"result","timestamp":"2026-12-16T10:00:01.000Z","status":"error","error":{"type":"AuthError","message":"Please set an Auth method"},"stats":{"total_tokens":0,"input_tokens":0,"output_tokens":0}}

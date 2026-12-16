@@ -1,0 +1,1 @@
+{ "name": "@quine/plugin-agent-single", "version": "0.0.1", "extensionPoint": "agent", "displayName": "Agent mit genau einem Secret (nur für Tests)", "permissions": { "network": ["single.example.test"], "spawn": ["single-agent"], "secrets": ["SINGLE_AGENT_TOKEN"] } }

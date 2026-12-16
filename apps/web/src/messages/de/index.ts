@@ -1,4 +1,5 @@
 import access from "./access.json";
+import agentSecrets from "./agentSecrets.json";
 import agents from "./agents.json";
 import analyzer from "./analyzer.json";
 import audit from "./audit.json";
@@ -35,6 +36,7 @@ import { mergeAreas } from "../../i18n/merge";
 /** Deutscher Katalog: die Bereichsdateien in diesem Ordner, zusammengeführt. Neue Bereichsdatei: eine Importzeile oben und eine Zeile in `AREAS`, beides alphabetisch (je Sprache). */
 export const AREAS = {
   access,
+  agentSecrets,
   agents,
   analyzer,
   audit,

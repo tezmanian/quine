@@ -1,7 +1,8 @@
+import { AgentSecretsBoard } from "@/components/agent-secrets-board";
 import { AgentDefaultsForm } from "@/components/agent-defaults-form";
 import { SettingsNav } from "@/components/settings-nav";
 import { Alert } from "@/components/ui/alert";
-import { getAgentDefaults, getProjectAgents, listPlugins, listProjects } from "@/lib/api";
+import { getAgentDefaults, getAgentSecrets, getProjectAgents, listPlugins, listProjects } from "@/lib/api";
 import { getT } from "@/i18n/server";
 import { agentPluginNames, capabilitiesOf, inheritingCount } from "@/lib/agents";
 import { currentUser } from "@/lib/current";
@@ -30,12 +31,20 @@ export default async function AgentDefaultsPage() {
   const inheriting = views.every((v) => v !== undefined) ? inheritingCount(views.filter((v) => v !== undefined)) : undefined;
   const names = agentPluginNames(plugins, Object.values(view.defaults).map((d) => d.plugin));
   const capabilities = Object.fromEntries(names.map((n) => [n, capabilitiesOf(plugins, n)]));
+  // Zugangsdaten (Entscheidung 0048): nur mit dem Recht; ein Ladefehler zeigt einen Hinweis statt die Seite zu stören
+  const secrets = can(me, "configureAgentSecrets") ? await getAgentSecrets().catch(() => null) : undefined;
   return (
     <div className="space-y-6">
       <SettingsNav current="agents" showUsers={authState === "active" && can(me, "manageUsers")} showTransfer={can(me, "transferData")} showAgents showSkills={can(me, "manageSkills")} showSecrets={can(me, "configureMcp")} showAudit={canViewAudit(me)} />
       <h1 className="text-2xl font-semibold">{t("agents.standards.title")}</h1>
       <p className="text-sm text-muted-foreground">{t("agents.standards.intro")}</p>
       <AgentDefaultsForm defaults={view.defaults} pluginNames={names} capabilities={capabilities} inheriting={inheriting} version={view.version} lastModels={view.lastModels} />
+      {secrets === null && (
+        <Alert variant="warning" data-testid="agent-secrets-error">
+          {t("agentSecrets.loadError")}
+        </Alert>
+      )}
+      {secrets && <AgentSecretsBoard view={secrets} />}
     </div>
   );
 }
