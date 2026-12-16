@@ -1,0 +1,8 @@
+{"type":"init","session_id":"s"}
+Fehler eyJhbGciOiJIUzI1NiJ9.eyJhYmMiOiJkZWYifQ.sig
+[1,2]
+{"type":"zukunft.neu"}
+{"type":"tool_use","tool_id":"x"}
+{"type":"tool_result","tool_id":"unbekannt","status":"success"}
+{kaputt
+{"type":"message","role":"assistant","content":"ok"}

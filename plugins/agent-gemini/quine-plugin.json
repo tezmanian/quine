@@ -1,0 +1,36 @@
+{
+  "name": "@quine/plugin-agent-gemini",
+  "version": "0.1.0",
+  "extensionPoint": "agent",
+  "displayName": "Google Gemini",
+  "description": "Startet die Gemini CLI (gemini --output-format stream-json) in der Sandbox, bevorzugt mit zwischengespeicherter Google-Konto-Anmeldung, sonst mit API-Schlüssel, und übersetzt ihren JSON-Stream in AgentEvents",
+  "permissions": {
+    "network": ["generativelanguage.googleapis.com", "cloudcode-pa.googleapis.com", "oauth2.googleapis.com"],
+    "spawn": ["gemini"],
+    "secrets": ["GEMINI_API_KEY", "GEMINI_OAUTH_CREDS_JSON"]
+  },
+  "capabilities": {
+    "models": ["^[A-Za-z0-9][A-Za-z0-9._:\\[\\]-]{0,127}$"],
+    "skills": false,
+    "subagents": false,
+    "mcpHttp": false
+  },
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "imageVersion": {
+        "type": "string",
+        "pattern": "^[0-9]+[.][0-9]+[.][0-9]+$",
+        "default": "0.20.0",
+        "description": "Version von gemini im Sandbox-Image (Annahme, nicht belegt: siehe VERIFIED.md). detect() meldet sie; der Worker prüft beim Start, ob das Image sie wirklich hat"
+      },
+      "timeoutMs": {
+        "type": "integer",
+        "minimum": 60000,
+        "default": 14400000,
+        "description": "Harte Obergrenze der Dauer eines Laufs (Standard 4 Stunden); danach wird gemini beendet (Ereignis done mit ok=false). Das übliche Zeitlimit stellt der Betreiber in der Web-UI ein (agent.timeoutMs)"
+      }
+    },
+    "additionalProperties": false
+  }
+}

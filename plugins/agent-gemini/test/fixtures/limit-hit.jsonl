@@ -1,0 +1,3 @@
+{"type":"init","timestamp":"2026-12-16T10:00:00.000Z","session_id":"01a26bc1-0000-7000-8000-0000000000cc","model":"gemini-2.5-pro"}
+{"type":"error","timestamp":"2026-12-16T10:00:01.000Z","severity":"error","message":"Quota exceeded for quota metric 'Gemini 2.5 Pro Requests' (RESOURCE_EXHAUSTED)"}
+{"type":"result","timestamp":"2026-12-16T10:00:01.500Z","status":"error","error":{"type":"ApiError","message":"[429] Quota exceeded for quota metric"}}
