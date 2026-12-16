@@ -53,7 +53,7 @@ export interface TransportInput {
   protocol: string;
   /** Wert des Headers `Host` */
   host: string | undefined;
-  /** `X-Forwarded-Proto` und ob die Anfrage über einen Proxy kam (`X-Forwarded-For`/`-Proto` vorhanden); nur mit `trustProxy` ausgewertet */
+  /** `X-Forwarded-Proto` und ob die Anfrage über einen Proxy kam (`X-Forwarded-For`/`-Proto` vorhanden); `forwarded` wird immer ausgewertet, `forwardedProto` als Beleg für https nur mit `trustProxy` */
   forwardedProto?: string | undefined;
   forwarded?: boolean;
   trustProxy: boolean;
@@ -70,16 +70,18 @@ export function hostnameOf(host: string | undefined): string {
 const isLoopback = (name: string): boolean => name === "localhost" || name === "::1" || /^127(?:\.\d{1,3}){3}$/.test(name);
 
 /**
- * Darf der Wert über diese Verbindung ausgegeben werden? https (hinter `trustProxy` laut `X-Forwarded-Proto`) oder der Worker
- * spricht den Server unter Loopback bzw. einem Namen der Liste an. Kam die Anfrage über einen Proxy und ist nicht https, gilt nie die Liste.
+ * Darf der Wert über diese Verbindung ausgegeben werden? https (hinter `trustProxy` auch laut `X-Forwarded-Proto`) oder der Worker
+ * spricht den Server unter Loopback bzw. einem Namen der Liste an. Kam die Anfrage erkennbar über einen Proxy (Header vorhanden, auch
+ * ohne `trustProxy`) und ist nicht https, gilt nie Loopback oder die Liste.
  */
 export function checkTransport(input: TransportInput, allowPlainHttpHosts: readonly string[]): TransportCheck {
   if (input.trustProxy) {
     const proto = (input.forwardedProto ?? "").split(",")[0]?.trim().toLowerCase();
     if (proto === "https") return { ok: true };
     if (proto !== undefined && proto !== "") return { ok: false, reason: "proxy_plain_http" };
-    if (input.forwarded === true && input.protocol !== "https:") return { ok: false, reason: "proxy_plain_http" };
   }
+  // Proxy-Hinweise sperren die Klartext-Ausnahme immer (auch ohne trustProxy): Sie können den Zugriff nur einschränken, nie erweitern.
+  if (input.forwarded === true && input.protocol !== "https:") return { ok: false, reason: "proxy_plain_http" };
   if (input.protocol === "https:") return { ok: true };
   const name = hostnameOf(input.host);
   if (name !== "" && (isLoopback(name) || allowPlainHttpHosts.map((h) => h.toLowerCase()).includes(name))) return { ok: true };

@@ -116,6 +116,9 @@ describe("Claim: Zugangsdaten der Agenten", () => {
       ["https://quine.example.org/worker/claim", { host: "quine.example.org" }, true],
       ["http://server:3001/worker/claim", { host: "server:3001" }, true],
       ["http://quine.example.org/worker/claim", { host: "quine.example.org", "x-forwarded-proto": "https" }, false], // ohne trustProxy ohne Wirkung
+      ["http://localhost:3001/worker/claim", { host: "localhost:3001" }, true], // ohne Proxy-Header: Loopback
+      ["http://localhost:3001/worker/claim", { host: "localhost:3001", "x-forwarded-for": "203.0.113.5" }, false], // Proxy mit Host localhost, ohne trustProxy
+      ["http://server:3001/worker/claim", { host: "server:3001", "x-forwarded-proto": "https" }, false],
     ] as const) {
       const { h } = await prepare();
       await setAgent(h, "FAKE_AGENT_TOKEN", token("a"));

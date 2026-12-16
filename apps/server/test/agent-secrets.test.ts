@@ -228,6 +228,16 @@ describe("Transport", () => {
     expect(checkTransport({ ...base, protocol: "http:", host: "server" }, [])).toEqual({ ok: false, reason: "plain_http" });
   });
 
+  it("Proxy-Header sperren Loopback und Liste auch ohne trustProxy; ohne Header und bei https bleibt es ok", () => {
+    const plain = { protocol: "http:", trustProxy: false } as const;
+    for (const host of ["localhost:3000", "server"]) {
+      expect(checkTransport({ ...plain, host, forwarded: true }, ["server"]), host).toEqual({ ok: false, reason: "proxy_plain_http" });
+      expect(checkTransport({ ...plain, host, forwarded: true, forwardedProto: "https" }, ["server"]).ok, host).toBe(false);
+      expect(checkTransport({ ...plain, host }, ["server"]).ok, host).toBe(true);
+    }
+    expect(checkTransport({ protocol: "https:", host: "localhost", trustProxy: false, forwarded: true }, [])).toEqual({ ok: true });
+  });
+
   it("hinter trustProxy zählt X-Forwarded-Proto; ein Proxy ohne https öffnet auch die Liste nicht; ohne trustProxy ist der Header ohne Wirkung", () => {
     const proxied = { protocol: "http:", host: "server", trustProxy: true } as const;
     expect(checkTransport({ ...proxied, forwardedProto: "https", forwarded: true }, [])).toEqual({ ok: true });
