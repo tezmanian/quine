@@ -35,6 +35,7 @@ plugins/
   chat-matrix/
   chat-slack/
   chat-telegram/
+  chat-teams/
   sandbox-docker/
   scm-gitea/
   scm-github/
@@ -261,6 +262,17 @@ Beispiel `quine-plugin.json`:
 - **Gesprächs-Erweiterung:** `capabilities()` (Threads ja, Buttons, Bearbeiten und Dateien nein), `reply(threadRef, text, { buttons })` (`PUT …/send/m.room.message/<txnId>` als Antwort mit `m.relates_to.m.in_reply_to`, nur Klartext ohne `formatted_body`, höchstens 16000 Zeichen; Buttons werden nicht gesendet, die Freigabe geschieht per Wort `freigeben`/`ablehnen`; liefert den Verweis der gesendeten Nachricht), `listReplies(threadRef, since)` (nur die seit dem Start gesehenen Nachrichten, höchstens 500), `onMessage`. `TriggerSource.start` löst nie selbst Aufgaben aus.
 - **Token:** nur aus dem Secret, gelesen bei jedem Aufruf (nie beim Laden), steht nur im Header `Authorization` und wird in Fehlern, Logs und Meldungen durch `***` ersetzt (`scrub`). Antworten des Homeservers sind Daten (erste Zeile, gekürzt).
 - **Tests:** `fetch` ersetzt (kein Netz, keine neue Abhängigkeit): erste Synchronisation ohne Verlauf, `next_batch` erst nach Erfolg, Überspringen, Eigen- und Bot-Nachrichten, Erwähnung, Direktchats, URL-Kodierung der IDs, 429, Fehler ohne Token, Manifest; das Beispiel-Token wird nur zur Laufzeit zusammengesetzt.
+
+## plugins/chat-teams
+
+`TeamsChat` (`src/index.ts`, Erweiterungspunkt `trigger`, Kennung `chat-teams`, Dienst `teams`) für die Aufgaben aus dem Chat (Entscheidung 0042, Baustein D), **Teilstand ohne Netzzugang nach innen**. Rechte laut Manifest: `network: ["login.botframework.com", "login.microsoftonline.com", "smba.trafficmanager.net"]`, `secrets: ["TEAMS_APP_ID", "TEAMS_APP_PASSWORD"]`; Konfiguration (ohne Secrets): `tenantId` (leer: alles wird verworfen), `notifyConversationRef`.
+
+- **Eingang offen:** Das Bot Framework liefert per HTTPS-POST an eine öffentliche Adresse (kein long polling, kein Socket Mode). Der Server hat keine Eingangsroute für Plugins; die Frage steht in `inbox/2026-12-15-chat-teams-oeffentliche-adresse.md`; Antwort des Betreibers (16.12.): die Adresse ist einstellbar, die Eingangsroute folgt in #513. Das Plugin lauscht nirgends: `onMessage`/`start` starten keinen Listener; einziger Eingang ist `ingest(activity, authorization)`.
+- **Prüfung (`src/auth.ts`, fail closed):** Bearer-Token nur `RS256`, Schlüssel aus den OpenID-Metadaten (`createKeyProvider`, `jwks_uri` auf demselben Host, Neuabruf mit Mindestabstand), Aussteller `https://api.botframework.com`, Audience = App-ID, Ablauf, Claim `serviceurl` = `serviceUrl` der Aktivität, Endorsements des Schlüssels müssen den Kanal `msteams` bestätigen; `node:crypto`, keine neue Abhängigkeit.
+- **Annahmebedingungen (`ingest`, fail closed, vor jeder Schlüsselabfrage):** `channelId` = `msteams` (Web-Chat/Direct Line werden abgelehnt), `serviceUrl` auf einem erlaubten Host (`isAllowedServiceUrl`), dann Token inkl. Endorsement; `translateActivity` verwirft fremde Kanäle zusätzlich.
+- **Übersetzung (`src/activity.ts`):** `message` und Button (`Action.Submit`, `value.quineButton` = `approve`/`reject`) → `ChatInbound`: `channel` = Konversations-ID ohne Thread-Anhang und mit `_` statt `:`, `direct` bei `personal`, Erwähnung des Bots → `@quine`, HTML entfernt, Absender = `aadObjectId`; fremder oder fehlender Mandant, Bots und Aktivitäten ohne AAD-Absender werden verworfen. `ref`/`replyTo` = `<konversation>|<aktivität>` (Länge und Zeichensatz geprüft).
+- **Antworten (`src/client.ts`):** Token per Client-Credentials, Senden über den Connector; die `serviceUrl` (aus der Aktivität, je Konversation gemerkt, höchstens 1000) muss https auf `smba.trafficmanager.net` sein, sonst geht kein Token raus. Buttons als Adaptive Card. `listReplies` kennt nur gesehene Nachrichten (höchstens 500).
+- **Tests:** `fetch` ersetzt, lokal erzeugte RSA-Schlüssel, Zugangsdaten nur zur Laufzeit zusammengesetzt.
 
 ## plugins/tracker-gitea-issues
 
