@@ -35,7 +35,7 @@ function make(over: { enabled?: boolean; cap?: number } = {}) {
   const flags = { enabled: over.enabled ?? true, cap: over.cap ?? 10 };
   const audits: { action: string; result: string; detail?: string | undefined }[] = [];
   const store = new AutomationStore({ dataDir: dir, log: silent });
-  const service = new Automations({
+  const deps = {
     store,
     storage: { projects: { get: async (id: string) => (id === PROJECT ? ({ id } as never) : undefined) } } as never,
     systemTask: async () => ({}) as never,
@@ -45,8 +45,9 @@ function make(over: { enabled?: boolean; cap?: number } = {}) {
     redact,
     now: () => new Date(clock.t),
     log: silent,
-  });
-  return { dir, clock, flags, audits, store, service };
+  };
+  const service = new Automations(deps as never);
+  return { dir, clock, flags, audits, store, service, deps };
 }
 
 const input = (over: Record<string, unknown> = {}) => automationInputSchema.parse({ name: "Audit", type: "audit", trigger: { kind: "schedule", every: "daily" }, command: "pnpm audit --json", format: "npm-audit", ...over });
@@ -107,7 +108,7 @@ describe("Speicher", () => {
     expect(created).toMatchObject({ enabled: true, timeoutMinutes: 7, createdBy: "u1", format: "npm-audit" });
     expect(existsSync(join(t.dir, "projects", PROJECT, "automations.json"))).toBe(true);
     expect(await t.service.list(PROJECT)).toEqual([created]);
-    const fresh = new Automations({ ...(t.service as never as { deps: never }).deps });
+    const fresh = new Automations(t.deps as never);
     expect(await fresh.list(PROJECT)).toEqual([created]);
     writeFileSync(join(t.dir, "projects", PROJECT, "automations.json"), "{kaputt");
     expect(await t.service.list(PROJECT)).toEqual([]);
