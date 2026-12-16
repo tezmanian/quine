@@ -208,6 +208,13 @@ export async function prepareWorker(options: StartOptions = {}): Promise<Prepare
     if (entry) networkAllowByAgent.set(id, allowOf(entry.plugin));
   }
   const networkAllow = [...new Set([...networkAllowByAgent.values()].flat())];
+  // Namen der Agent-Zugangsdaten je Adapter (`permissions.secrets`): Nur sie übernimmt ein Job aus dem Tresor des Servers (Entscheidung 0048)
+  const agentSecretNamesByAgent = new Map<string, string[]>();
+  for (const [id, adapter] of agents) {
+    const entry = loadedPlugins.find((l) => l.loaded.instance === adapter);
+    if (entry) agentSecretNamesByAgent.set(id, [...(host.permissionsOf(entry.plugin.manifest.name)?.secrets ?? [])]);
+  }
+  const agentSecretNames = [...new Set([...agentSecretNamesByAgent.values()].flat())];
   // Secrets, die der Worker kennt: die der geladenen Plugins laut Manifest (`permissions.secrets`) und das Worker-Token. Nur lesen, nie loggen.
   const secretNames = [...loadedPlugins.map((l) => l.plugin), sandboxPlugin, scmPlugin].flatMap((p) => [...(host.permissionsOf(p.manifest.name)?.secrets ?? [])]);
   const knownSecrets = await buildKnownSecrets({ secretNames, source: envSecretSource(env), workerToken: config.workerToken, log });
@@ -233,6 +240,8 @@ export async function prepareWorker(options: StartOptions = {}): Promise<Prepare
     host: async () => self.worker?.hostReport(),
     cleanup: () => self.worker?.cleanupStats() ?? { removedTotal: 0, failedTotal: 0 },
     ...(workerSha ? { buildSha: workerSha } : {}),
+    // Nur gesetzt/nicht gesetzt je Name, nie der Wert (Entscheidung 0048)
+    agentSecretsEnv: () => agentSecretNames.filter((n) => (env[n] ?? "") !== ""),
     selfTest: () => runNetSelfTest({ sandbox, networkAllow, probeDir: config.probeDir, log }),
     mcpTest: () => runMcpTest({ api, sandbox, agent, probeDir: config.probeDir, log }),
   });
@@ -242,6 +251,7 @@ export async function prepareWorker(options: StartOptions = {}): Promise<Prepare
     agent,
     agents,
     networkAllowByAgent,
+    agentSecretNamesByAgent,
     sandbox,
     scm,
     scmName: scmPlugin.manifest.name,
