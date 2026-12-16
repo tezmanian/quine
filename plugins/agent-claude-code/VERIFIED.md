@@ -57,6 +57,17 @@ Aufbau: temporäres Repo mit `.claude/agents/pr-agent.md` (nur im Arbeitsbaum), 
 - Damit lässt sich „Definitionen des PR-Branches wirken nie“ nicht belegen. Vorgabe der Freigabe: Funktion bleibt aus (`Task` gesperrt, `capabilities.subagents = false`), Punkt in `inbox/`.
 - **Nicht geprüft** (braucht einen echten Lauf mit Token): Ablehnung durch einen `PreToolUse`-Hook, `parent_tool_use_id` im Stream, Plugin-Ordner `agents/`, Kosten/`modelUsage` mit Subagent.
 
+## Subagents: Definitionen des Arbeitsbaums ausblenden (Entscheidung 0049, Baustein A), geprüft 2026-12-16 mit CLI 2.1.330 ohne Token
+
+Aufbau: temporäres Repo mit `.claude/agents/pr-agent.md`, `CLAUDE_CONFIG_DIR` auf einen leeren Ordner, Aufruf `claude -p --output-format stream-json --verbose --setting-sources project --permission-prompts none`, gelesen wurde die erste Zeile (`system/init`, Feld `agents`); kein API-Aufruf. Automatisiert in `test/init-agents.test.ts` (läuft nur mit `claude` 2.1.330), aufgezeichnet in `test/fixtures/real-init-*.jsonl`.
+
+- Ohne Ausblenden: `agents` = `claude, Explore, general-purpose, Plan, pr-agent, statusline-setup` (**rot**: `pr-agent` aus dem Arbeitsbaum).
+- Nach `hideWorktreeAgents` (Ordner in das Konfigurationsverzeichnis verschoben): `agents` = `claude, Explore, general-purpose, Plan, statusline-setup` (**grün**, `unexpectedAgents` leer). Nach `restoreWorktreeAgents` liegt die Datei wieder da.
+- Das Werkzeug heißt in `init.tools` weiterhin `Task` (nicht `Agent`).
+- `--disallowedTools "Agent(<name>)"` ändert `init.agents` nicht (wie bereits gemessen); die Liste bleibt gleich.
+- **Nicht geprüft** (braucht einen echten Lauf mit Token): ob `Agent(<name>)`/`Task(<name>)` den **Aufruf** ablehnt; Umgebungsvariablen `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH`, `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`, Hintergrund-Wartezeit (Bausteine B/E). Nicht geklärt, ob die CLI Definitionen aus anderen Quellen lädt (`~/.claude/agents` im Konfigurationsverzeichnis ist leer, Elternordner des Klons); in der Messung kamen nur die eingebauten Namen vor.
+- Die Funktion bleibt aus (`capabilities.subagents = false`).
+
 ## Nicht belegt (nur nach Dokumentation oder Annahme)
 
 - Ein **authentifizierter** Lauf: Form von `assistant` mit `tool_use`, `user` mit `tool_result`, `result` bei Erfolg. Die Fixtures dafür (`success-write-file`, `permission-denied`, `tool-error-and-edit`, …) sind **nachgebaut** (`test/fixtures/README.md`).
