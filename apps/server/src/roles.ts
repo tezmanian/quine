@@ -82,6 +82,8 @@ const def = (right: Right): RightDef => RIGHTS[right];
 export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   // Anmeldung
   "GET /api/auth/providers": "public",
+  // Teams-Eingang (Entscheidung 0042): ohne Sitzung und ohne UI-Token; die Anmeldung ist das Bearer-Token der Aktivität (chat-inbound.ts)
+  "POST /api/chat/teams/messages": "public",
   "POST /api/auth/:provider/start": "public",
   "POST /api/auth/:provider/complete": "public",
   "POST /api/auth/logout": "session",

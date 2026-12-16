@@ -17,6 +17,7 @@ import { DEFAULT_PRIORITY } from "./dependencies.js";
 import { AUDIT_DEFAULT_LIMIT, AUDIT_MAX_LIMIT, AUDIT_RESULTS, AUDIT_SKIPPED_ROUTES, auditActionOf, auditActorOf, auditTargetOf, describeBody, type AuditEntry, type AuditFilter, type AuditResult } from "./audit-log.js";
 import { AUDIT_EXPORT_MAX_ROWS, auditCsv } from "./audit-csv.js";
 import { VIEW_SCOPES, createViewBody, patchViewBody } from "./saved-views.js";
+import { mountTeamsInbound } from "./chat-inbound.js";
 import { ApiError, notFound, toHttpError } from "./errors.js";
 import type { TicketBinding } from "./tickets.js";
 import type { Quine } from "./quine.js";
@@ -274,6 +275,8 @@ export function createApp(quine: Quine): Hono {
   app.get("/health", (c) => c.json({ ok: true, storage: quine.storage.id, workerApi: quine.config.workerToken !== undefined }));
 
   const { uiToken, webOrigins } = quine.config;
+  // Teams-Eingang: vor dem UI-Token und der Sitzung, denn das Bot-Framework-Token ist kein UI-Token (chat-inbound.ts prüft alles Weitere)
+  mountTeamsInbound(app, quine);
   if (uiToken !== undefined) app.use("/api/*", bearer(uiToken, "quine-ui"));
 
   // Anmeldung und Rollen (Entscheidung 0017): Wer fragt hier? Ohne auth-Plugin ist es immer `system` (alles wie bisher).

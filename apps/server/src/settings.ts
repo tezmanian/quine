@@ -73,6 +73,7 @@ export type StringFormat =
   | "secret-name"
   | "skill-invoke"
   | "skill-list"
+  | "teams-public-url"
   | "time-zone"
   | "worker-list";
 
@@ -90,6 +91,7 @@ export const FORMAT_VALIDATORS: Record<StringFormat, (value: string) => string |
   "secret-name": validateSecretName,
   "skill-invoke": validateSkillInvoke,
   "skill-list": validateSkillList,
+  "teams-public-url": validateTeamsPublicUrl,
   "time-zone": (value) => (value === "" || isValidTimeZone(value) ? null : "keine gültige Zeitzone (IANA-Name, z. B. Europe/Berlin)"),
   "worker-list": validateWorkerList,
 };
@@ -543,6 +545,18 @@ export function validateHttpsUrl(value: string): string | null {
   if (url.search !== "" || value.includes("?")) return "Die URL darf keinen Query-Teil (?) enthalten";
   if (url.hash !== "" || value.includes("#")) return "Die URL darf kein Fragment (#) enthalten";
   return null;
+}
+
+/** Öffentliche Adresse für den Teams-Eingang: nur `https://` (auch kein http für localhost), sonst wie `validateHttpsUrl`. */
+export function validateTeamsPublicUrl(value: string): string | null {
+  if (value !== "" && !/^https:\/\//i.test(value)) return "Nur https:// ist erlaubt (z. B. https://quine.example.org)";
+  return validateHttpsUrl(value);
+}
+
+/** Der Messaging-Endpunkt für die Bot-Registrierung (`<publicUrl>/api/chat/teams/messages`) oder `undefined`, wenn keine Adresse gesetzt ist. */
+export function teamsMessagingEndpoint(publicUrl: string): string | undefined {
+  const base = publicUrl.trim().replace(/\/+$/, "");
+  return base === "" ? undefined : `${base}/api/chat/teams/messages`;
 }
 
 /** Name eines Tresor-Eintrags (leer = keiner) */
@@ -1891,6 +1905,27 @@ export const REGISTRY: readonly SettingDef[] = [
     description: "Alle (Standard): Rückfragen, Plan (Kurzfassung mit Link), Status und Ergebnis gehen als Antwort in den Thread. Nur was dich braucht: nur Rückfragen und Plan zur Freigabe. Keine: nur Antworten auf Befehle. Nie Logs, Diffs oder Geheimnisse.",
     section: "chat",
     messages: { choice: "chat.events muss all, needs-you oder off sein" },
+  }),
+  boolSetting({
+    key: "chat.teams.inbound",
+    scope: "global",
+    default: false,
+    label: "Teams-Eingang",
+    description:
+      "An: Quine nimmt Teams-Nachrichten des Bot Frameworks unter POST /api/chat/teams/messages an (ohne Sitzung; die Anmeldung ist allein das Bearer-Token der Aktivität, das das Teams-Plugin prüft). Aus (Standard): die Route antwortet 404 und lädt nichts. Wie die Adresse nach außen kommt (Tunnel, Reverse-Proxy), entscheidest du; mit QUINE_CHAT_INBOUND_PORT gibt es einen eigenen Port, der nur diese Route bedient.",
+    section: "chat",
+    messages: { bool: "chat.teams.inbound muss true oder false sein" },
+  }),
+  stringSetting({
+    key: "chat.teams.publicUrl",
+    scope: "global",
+    default: "",
+    label: "Öffentliche Adresse für Teams",
+    description:
+      "Die https-Adresse, unter der das Bot Framework Quine erreicht (z. B. https://quine.example.org). Sie wird nur angezeigt: Der Messaging-Endpunkt für die Bot-Registrierung in Azure ist <Adresse>/api/chat/teams/messages. Quine richtet keine Weiterleitung ein und öffnet nichts.",
+    section: "chat",
+    format: "teams-public-url",
+    maxLength: 300,
   }),
   intSetting({
     key: "learning.minEvents",

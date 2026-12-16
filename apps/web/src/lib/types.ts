@@ -419,6 +419,7 @@ export interface StringSettingDef extends SettingDefBase {
     | "secret-name"
     | "skill-invoke"
     | "skill-list"
+    | "teams-public-url"
     | "time-zone"
     | "worker-list";
   /** Mehrzeiliger Text (Textarea) */

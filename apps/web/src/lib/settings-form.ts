@@ -58,6 +58,7 @@ export interface StringField extends FieldBase {
     | "secret-name"
     | "skill-invoke"
     | "skill-list"
+    | "teams-public-url"
     | "time-zone"
     | "worker-list";
   /** Mehrzeiliger Text: Textarea mit Zeichenzähler */

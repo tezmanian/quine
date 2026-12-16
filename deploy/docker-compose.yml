@@ -58,6 +58,9 @@ services:
       # MCP-Zugang (Entscheidung 0032): eigener Port, der nur /mcp bedient. Leer = kein MCP-Port. Er wird nicht veröffentlicht (kein ports:),
       # nur der Tunnel (Profil tunnel) erreicht ihn im Compose-Netz. Zusätzlich muss die Einstellung mcp.enabled an sein.
       QUINE_MCP_PORT: ${QUINE_MCP_PORT:-}
+      # Teams-Eingang (Entscheidung 0042, docs/betrieb.md 6j): eigener Port nur für POST /api/chat/teams/messages; Standard aus
+      # QUINE_CHAT_INBOUND_PORT: ${QUINE_CHAT_INBOUND_PORT:-}
+      # QUINE_CHAT_INBOUND_HOST: ${QUINE_CHAT_INBOUND_HOST:-}
       # Hinweis auf neue Version: Quine-Repo (https-Adresse) und SCM-Plugin dafür (Standard github); leer = kein Hinweis
       QUINE_REPO_URL: ${QUINE_REPO_URL:-}
       QUINE_REPO_SCM: ${QUINE_REPO_SCM:-}
