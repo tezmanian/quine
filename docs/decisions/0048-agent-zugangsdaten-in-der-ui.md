@@ -1,6 +1,6 @@
 # Entscheidung 0048: Zugangsdaten der Coding-Agenten in der Web-UI setzen
 
-Stand: 2026-12-14 · **Entwurf, wartet auf Freigabe durch den Betreiber.** Anlass: Idee des Betreibers vom 14.12.2026. Die Anmeldedaten der Coding-Agenten sollen sich auch in der Web-UI setzen lassen. Gebaut wird erst nach der Freigabe in eigenen Tickets (Label `quine` erst dann).
+Stand: 2026-12-14 · **freigegeben durch den Betreiber (16.12.2026, 15:52); die offenen Punkte gelten mit den Annahmen dieses Entwurfs.** Anlass: Idee des Betreibers vom 14.12.2026. Die Anmeldedaten der Coding-Agenten sollen sich auch in der Web-UI setzen lassen. Gebaut wird erst nach der Freigabe in eigenen Tickets (Label `quine` erst dann).
 
 Mit „**Vorschlag**“ gekennzeichnete Alternativen sind meine Empfehlung; der Betreiber muss nur ankreuzen.
 
