@@ -1646,11 +1646,15 @@ export class JobRun {
     const dir = ws?.hostPath;
     if (dir === undefined || dir === "") return false;
     const { task } = this.result.claim;
+    const job = this;
     const snapshotter = new Snapshotter({
       dir,
       remoteUrl,
       auth: this.auth,
-      secrets: this.allSecrets(),
+      // Getter: ein später erneuerter Wert (credentials.refreshed) gilt auch für Zwischen-Snapshots
+      get secrets() {
+        return job.allSecrets();
+      },
       taskId: task.id,
       maxBytes: this.deps.config.patchMaxBytes,
       author: { name: this.deps.config.gitAuthorName, email: this.deps.config.gitAuthorEmail },

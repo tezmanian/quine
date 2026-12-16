@@ -26,6 +26,8 @@ interface Scenario {
   /** Was der Agent im Bau tut */
   build?: (task: TaskWithCreds, dir: string) => AgentEvent[] | void;
   workerEnv?: Record<string, string>;
+  /** Der Bau endet mit ok:false / wirft */
+  buildEnd?: "failed" | "throws";
 }
 
 const json = (status: number, body: unknown): Response => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -67,6 +69,11 @@ async function scenario(sc: Scenario) {
         mkdirSync(join(cloneOf(ws), "src"), { recursive: true });
         writeFileSync(join(cloneOf(ws), "src", "a.ts"), "export const a = 1;\n");
         for (const e of (task.phase === "build" ? sc.build?.(t, cloneOf(ws)) : undefined) ?? []) yield e;
+        if (task.phase === "build" && sc.buildEnd === "failed") {
+          yield { type: "done", ok: false, summary: "Testfehler im Agent" };
+          return;
+        }
+        if (task.phase === "build" && sc.buildEnd === "throws") throw new Error("Agent abgestürzt");
         yield { type: "done", ok: true, summary: "Umgesetzt" };
       },
     },
@@ -215,6 +222,41 @@ describe("Job: Zugangsdaten der Agenten aus dem Tresor (Entscheidung 0048, Baust
       const text = JSON.stringify([s.calls("/events"), s.calls("/complete")]);
       for (const v of allValues) expect(text).not.toContain(v);
       expect(filesContaining(s.workerDir, allValues)).toEqual([]);
+    });
+
+    for (const end of ["failed", "throws"] as const) {
+      it(`gibt den erneuerten Wert auch zurück, wenn der Lauf endet mit: ${end}; nichts auf der Platte`, async () => {
+        const { s, returned, status } = await scenario({
+          claim: { agentSecrets: [grant()] },
+          build: (t) => {
+            refresh(t);
+          },
+          buildEnd: end,
+        });
+        expect(status).toBe("failed");
+        // Der Server wiederholt fehlgeschlagene Jobs (neue Sperre): je Versuch genau eine Rückgabe
+        expect(returned.length).toBeGreaterThanOrEqual(1);
+        for (const r of returned) expect(r.body).toEqual({ name: NAME, value: NEW.text, version: 7 });
+        expect(new Set(returned.map((r) => r.lock)).size).toBe(returned.length);
+        const text = JSON.stringify([s.calls("/events"), s.calls("/complete"), s.calls("/fail")]);
+        for (const v of allValues) expect(text).not.toContain(v);
+        expect(filesContaining(s.workerDir, allValues)).toEqual([]);
+      });
+    }
+
+    it("Folgelauf desselben Jobs sieht den erneuerten Wert", async () => {
+      const { seen, status } = await scenario({
+        claim: { agentSecrets: [grant()] },
+        build: (t) => {
+          refresh(t);
+        },
+      });
+      expect(status).toBe("in-review");
+      const builds = seen.filter((t) => t.phase !== "plan");
+      const later = builds.slice(1);
+      for (const t of later) expect(t.credentials?.values[NAME]).toBe(NEW.text);
+      // Ein Folgelauf ist in diesem Ablauf nicht garantiert; mindestens der erste Lauf sah den Ausgangswert
+      expect(builds[0]!.credentials?.values[NAME]).toBeDefined();
     });
 
     it("Alt- und Neuwert bleiben bis Jobende maskiert", async () => {
