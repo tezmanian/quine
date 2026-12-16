@@ -1,0 +1,36 @@
+{
+  "name": "@quine/plugin-chat-discord",
+  "version": "0.1.0",
+  "extensionPoint": "trigger",
+  "displayName": "Chat: Discord",
+  "description": "Aufgaben aus Discord: Bot über das Gateway (WebSocket, ohne öffentliche Adresse), Antworten im Thread, Freigabe per Wort oder Button (Entscheidung 0042, Baustein B)",
+  "permissions": {
+    "network": [
+      "discord.com",
+      "gateway.discord.gg",
+      "*.discord.gg"
+    ],
+    "secrets": [
+      "DISCORD_BOT_TOKEN"
+    ]
+  },
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "maxBackoffSeconds": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 600,
+        "default": 60,
+        "description": "Längste Pause vor einer neuen Verbindung zum Gateway oder nach einem Fehler der REST-API (Sekunden); sie verdoppelt sich ab einer Sekunde. Bei Ratenbegrenzung (429) gilt die Angabe von Discord."
+      },
+      "notifyChannelId": {
+        "type": "string",
+        "pattern": "^([0-9]{1,25})?$",
+        "default": "",
+        "description": "Kanal-ID, an die Benachrichtigungen (Notifier) gehen. Leer: das Plugin sendet keine allgemeinen Benachrichtigungen; Antworten im Thread einer Aufgabe gehen immer an deren Kanal."
+      }
+    },
+    "additionalProperties": false
+  }
+}
