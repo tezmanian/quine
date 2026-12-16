@@ -117,10 +117,10 @@ export async function prepareWorker(options: StartOptions = {}): Promise<Prepare
   const sandboxPlugin = pick(plugins, config.sandboxPlugin, "sandbox", config);
   const scmPlugin = pick(plugins, config.scmPlugin, "scm", config);
   // Weitere Agent-Plugins (z. B. codex) lädt der Worker nur, wenn ihre Anmeldung gesetzt ist; sonst läuft er wie bisher.
-  // Bedingung: das Plugin deklariert Secrets und alle sind gesetzt; sonst wird es nicht einmal geladen (ein Worker ohne Codex-Konfiguration bleibt unberührt).
+  // Bedingung: das Plugin deklariert Secrets und mindestens eines ist gesetzt (Alternativen wie Konto oder API-Schlüssel bei gemini); ohne jedes Secret wird es nicht einmal geladen (ein Worker ohne Codex-/Gemini-Konfiguration bleibt unberührt). Ein Plugin, das mehrere Secrets zusammen braucht, meldet das Fehlen selbst über detect().
   const extraAgentPlugins = plugins.filter((p) => {
     const names = p.manifest.permissions.secrets ?? [];
-    return p !== agentPlugin && p.manifest.extensionPoint === "agent" && names.length > 0 && names.every((n) => (env[n] ?? "") !== "");
+    return p !== agentPlugin && p.manifest.extensionPoint === "agent" && names.length > 0 && names.some((n) => (env[n] ?? "") !== "");
   });
   const skipped = plugins.filter((p) => p !== agentPlugin && p !== sandboxPlugin && p !== scmPlugin && !extraAgentPlugins.includes(p)).map((p) => p.manifest.name);
 
