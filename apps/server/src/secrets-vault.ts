@@ -14,6 +14,11 @@ import type { Logger } from "@quine/plugin-sdk";
  */
 
 export const GLOBAL_SCOPE = "global";
+/**
+ * Zugangsdaten der Coding-Agenten (Entscheidung 0048): globaler Bereich neben `global`. Er ist nie als Verweis `secret:<name>`
+ * (MCP-Server, Benachrichtigungen) verwendbar; die Überschreibung je Projekt liegt im Projekt-Bereich unter demselben Namen.
+ */
+export const AGENTS_SCOPE = "agents";
 export const SECRET_NAME_PATTERN = /^[A-Za-z0-9_.-]{1,60}$/;
 export const MAX_SECRET_LENGTH = 8192;
 const SCOPE_PATTERN = /^(?:global|[A-Za-z0-9_-]{1,100})$/;
@@ -47,6 +52,8 @@ const entrySchema = z.object({
   data: z.string(),
   updatedBy: z.string().max(200),
   updatedAt: z.string().max(40),
+  /** Zähler für die Rückgabe erneuerter Werte (Entscheidung 0048); fehlt in alten Dateien (= 1) */
+  version: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional(),
 });
 const fileSchema = z.object({ version: z.literal(1), secrets: z.array(entrySchema) });
 type Entry = z.infer<typeof entrySchema>;
@@ -69,6 +76,8 @@ export class SecretsVault {
   private readonly key: Buffer | undefined;
   private readonly file: string;
   private chain: Promise<unknown> = Promise.resolve();
+  /** Namen der Agent-Zugangsdaten (Entscheidung 0048): auch im Projekt-Bereich nicht über `list`/`resolve` (MCP, Benachrichtigungen) erreichbar */
+  private reserved: () => readonly string[] = () => [];
 
   /** Ein ungültiger Schlüssel gilt wie ein fehlender (mit Warnung ohne Wert), damit der Server trotzdem startet */
   constructor(private readonly deps: { dataDir: string; key: string | undefined; log: Logger; now?: () => Date }) {
@@ -80,6 +89,16 @@ export class SecretsVault {
       deps.log.warn("QUINE_SECRETS_KEY ist ungültig; der Tresor ist nicht benutzbar", { message: error instanceof Error ? error.message : "ungültig" });
     }
     this.key = key;
+  }
+
+  /** Legt fest, welche Namen den Agent-Zugangsdaten vorbehalten sind (Namen aus `permissions.secrets` der Agent-Plugins) */
+  reserveNames(names: () => readonly string[]): void {
+    this.reserved = names;
+  }
+
+  /** Ist der Eintrag für die allgemeine Verwendung (`secret:<name>`) gesperrt? Bereich `agents` und die reservierten Namen */
+  private hidden(e: { scope: string; name: string }): boolean {
+    return e.scope === AGENTS_SCOPE || this.reserved().includes(e.name);
   }
 
   /** Ist ein gültiger Schlüssel gesetzt? Ohne ihn lassen sich keine Geheimnisse anlegen oder abgeben. */
@@ -132,12 +151,10 @@ export class SecretsVault {
     const key = this.requireKey();
     if (value === "" || value.length > MAX_SECRET_LENGTH || /[\r\n\0]/.test(value)) throw new VaultError("invalid", `Wert: 1 bis ${MAX_SECRET_LENGTH} Zeichen, einzeilig`);
     return this.serialize(async () => {
-      const iv = randomBytes(12);
-      const cipher = createCipheriv("aes-256-gcm", key, iv);
-      cipher.setAAD(aad(scope, name));
-      const data = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
-      const entry: Entry = { scope, name, iv: iv.toString("base64"), tag: cipher.getAuthTag().toString("base64"), data: data.toString("base64"), updatedBy: by, updatedAt: (this.deps.now?.() ?? new Date()).toISOString() };
-      const entries = (await this.read()).filter((e) => !(e.scope === scope && e.name === name));
+      const all = await this.read();
+      const previous = all.find((e) => e.scope === scope && e.name === name);
+      const entry = this.encrypt(key, scope, name, value, by, previous === undefined ? 1 : (previous.version ?? 1) + 1);
+      const entries = all.filter((e) => e !== previous);
       entries.push(entry);
       await this.write(entries);
       return meta(entry);
@@ -157,11 +174,82 @@ export class SecretsVault {
   /** Metadaten (kein Schlüssel nötig); `scope` fehlt = alle */
   async list(scope?: string): Promise<SecretMeta[]> {
     const entries = await this.read();
-    return entries.filter((e) => scope === undefined || e.scope === scope).map(meta).sort((a, b) => (a.scope + a.name < b.scope + b.name ? -1 : 1));
+    return entries.filter((e) => (scope === undefined || e.scope === scope) && !this.hidden(e)).map(meta).sort((a, b) => (a.scope + a.name < b.scope + b.name ? -1 : 1));
+  }
+
+  /** Metadaten der Agent-Zugangsdaten (Bereich `agents` und Überschreibungen je Projekt), nie Werte */
+  async listAgentSecrets(): Promise<SecretMeta[]> {
+    return (await this.read()).filter((e) => this.hidden(e) && this.reserved().includes(e.name)).map(meta).sort((a, b) => (a.scope + a.name < b.scope + b.name ? -1 : 1));
   }
 
   async has(scope: string, name: string): Promise<boolean> {
     return (await this.read()).some((e) => e.scope === scope && e.name === name);
+  }
+
+  private decrypt(key: Buffer, e: Entry): string {
+    try {
+      const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(e.iv, "base64"));
+      decipher.setAAD(aad(e.scope, e.name));
+      decipher.setAuthTag(Buffer.from(e.tag, "base64"));
+      return Buffer.concat([decipher.update(Buffer.from(e.data, "base64")), decipher.final()]).toString("utf8");
+    } catch {
+      throw new VaultError("decrypt_failed", `Geheimnis ${e.name} lässt sich nicht entschlüsseln (falscher QUINE_SECRETS_KEY oder beschädigte Datei)`);
+    }
+  }
+
+  private encrypt(key: Buffer, scope: string, name: string, value: string, by: string, version: number): Entry {
+    const iv = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", key, iv);
+    cipher.setAAD(aad(scope, name));
+    const data = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
+    return { scope, name, iv: iv.toString("base64"), tag: cipher.getAuthTag().toString("base64"), data: data.toString("base64"), updatedBy: by, updatedAt: (this.deps.now?.() ?? new Date()).toISOString(), version };
+  }
+
+  /**
+   * Wert, Version und Metadaten eines einzelnen Geheimnisses (für die Abgabe beim Claim, Entscheidung 0048); `undefined`, wenn es fehlt.
+   * `list` liefert die Version nie zusammen mit dem Wert.
+   */
+  async resolveWithVersion(scope: string, name: string): Promise<{ value: string; version: number; updatedBy: string; updatedAt: string } | undefined> {
+    SecretsVault.check(scope, name);
+    const key = this.requireKey();
+    const e = (await this.read()).find((x) => x.scope === scope && x.name === name);
+    if (e === undefined) return undefined;
+    return { value: this.decrypt(key, e), version: e.version ?? 1, updatedBy: e.updatedBy, updatedAt: e.updatedAt };
+  }
+
+  /**
+   * Ersetzt den Wert nur, wenn die Version noch `expectedVersion` ist (Vergleich und Schreiben unter einer Sperre).
+   * `stale`: inzwischen ein neuerer Stand (oder gelöscht), nichts geschrieben. `unchanged`: derselbe Wert, nichts geschrieben.
+   */
+  async compareAndSet(scope: string, name: string, expectedVersion: number, value: string, by: string): Promise<{ applied: true; version: number } | { applied: false; reason: "stale" | "unchanged" }> {
+    SecretsVault.check(scope, name);
+    const key = this.requireKey();
+    if (value === "" || value.length > MAX_SECRET_LENGTH || /[\r\n\0]/.test(value)) throw new VaultError("invalid", `Wert: 1 bis ${MAX_SECRET_LENGTH} Zeichen, einzeilig`);
+    return this.serialize(async () => {
+      const entries = await this.read();
+      const current = entries.find((e) => e.scope === scope && e.name === name);
+      if (current === undefined || (current.version ?? 1) !== expectedVersion) return { applied: false, reason: "stale" } as const;
+      if (this.decrypt(key, current) === value) return { applied: false, reason: "unchanged" } as const;
+      const next = this.encrypt(key, scope, name, value, by, expectedVersion + 1);
+      await this.write([...entries.filter((e) => e !== current), next]);
+      return { applied: true, version: expectedVersion + 1 } as const;
+    });
+  }
+
+  /** Alle Werte mit diesen Namen in jedem Bereich (nur für die Prüfung des Exports auf bekannte Secrets); nicht entschlüsselbare werden ausgelassen */
+  async valuesOf(names: readonly string[]): Promise<{ name: string; value: string }[]> {
+    if (names.length === 0) return [];
+    const key = this.requireKey();
+    const out: { name: string; value: string }[] = [];
+    for (const e of await this.read()) {
+      if (!names.includes(e.name)) continue;
+      try {
+        out.push({ name: e.name, value: this.decrypt(key, e) });
+      } catch {
+        // beschädigter Eintrag: kein Wert, nichts zu prüfen
+      }
+    }
+    return out;
   }
 
   /**
@@ -175,15 +263,8 @@ export class SecretsVault {
     const out: Record<string, string> = {};
     for (const name of new Set(names)) {
       const e = entries.find((x) => x.scope === scope && x.name === name);
-      if (e === undefined) throw new VaultError("not_found", `Geheimnis ${name} nicht gefunden`);
-      try {
-        const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(e.iv, "base64"));
-        decipher.setAAD(aad(scope, name));
-        decipher.setAuthTag(Buffer.from(e.tag, "base64"));
-        out[name] = Buffer.concat([decipher.update(Buffer.from(e.data, "base64")), decipher.final()]).toString("utf8");
-      } catch {
-        throw new VaultError("decrypt_failed", `Geheimnis ${name} lässt sich nicht entschlüsseln (falscher QUINE_SECRETS_KEY oder beschädigte Datei)`);
-      }
+      if (e === undefined || this.hidden(e)) throw new VaultError("not_found", `Geheimnis ${name} nicht gefunden`);
+      out[name] = this.decrypt(key, e);
     }
     return out;
   }
