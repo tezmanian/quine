@@ -48,6 +48,7 @@ export interface StringField extends FieldBase {
   format?:
     | "chat-channels"
     | "glob-list"
+    | "host-list"
     | "https-url"
     | "liquid-template"
     | "model-name"

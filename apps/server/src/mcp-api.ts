@@ -4,7 +4,7 @@ import type { Actor } from "./auth.js";
 import { ApiError, notFound } from "./errors.js";
 import { McpProblem, MAX_SERVERS_PER_PROJECT, type McpServer } from "./mcp-servers.js";
 import type { Quine } from "./quine.js";
-import { GLOBAL_SCOPE, VaultError } from "./secrets-vault.js";
+import { AGENTS_SCOPE, GLOBAL_SCOPE, VaultError } from "./secrets-vault.js";
 
 /**
  * API der externen MCP-Server und des Tresors (Entscheidung 0037, Baustein A). Rechte: nur Admin (`settings.manage`, siehe roles.ts);
@@ -12,7 +12,7 @@ import { GLOBAL_SCOPE, VaultError } from "./secrets-vault.js";
  * enthalten sie nicht.
  */
 
-async function parse<S extends z.ZodTypeAny>(c: Context, schema: S): Promise<z.infer<S>> {
+export async function parse<S extends z.ZodTypeAny>(c: Context, schema: S): Promise<z.infer<S>> {
   const text = await c.req.text();
   if (text.trim() === "") throw new ApiError(400, "invalid_json", "Anfrage braucht einen JSON-Body");
   let json: unknown;
@@ -59,6 +59,12 @@ export function mountMcp(api: Hono, quine: Quine, actorOf: (c: Context) => Actor
   const requireProject = async (id: string): Promise<void> => {
     if (!(await storage.projects.get(id))) throw notFound("Projekt", id);
   };
+  /** Zugangsdaten der Agenten gehen nur über `/api/agent-secrets` (Prüfung und Audit): nie über die allgemeine Tresor-Route */
+  const rejectAgentSecret = (scope: string, name: string): void => {
+    if (scope === AGENTS_SCOPE || quine.agentSecrets.isDeclared(name)) {
+      throw new ApiError(400, "use_agent_secrets", "Zugangsdaten der Agenten werden über /api/agent-secrets gesetzt und gelöscht");
+    }
+  };
   const requireScope = async (scope: string): Promise<void> => {
     if (scope !== GLOBAL_SCOPE) await requireProject(scope);
   };
@@ -82,6 +88,7 @@ export function mountMcp(api: Hono, quine: Quine, actorOf: (c: Context) => Actor
   api.put("/secrets/:scope/:name", async (c) =>
     guard(async () => {
       const scope = c.req.param("scope");
+      rejectAgentSecret(scope, c.req.param("name"));
       await requireScope(scope);
       const body = await parse(c, secretBody);
       const meta = await vault.set(scope, c.req.param("name"), body.value, actorOf(c).id);
@@ -93,6 +100,7 @@ export function mountMcp(api: Hono, quine: Quine, actorOf: (c: Context) => Actor
     guard(async () => {
       const scope = c.req.param("scope");
       const name = c.req.param("name");
+      rejectAgentSecret(scope, name);
       const used = (await usageOf(scope))[name] ?? [];
       if (used.length > 0) throw new ApiError(409, "secret_in_use", `Das Geheimnis wird noch verwendet: ${used.join(", ")}`);
       await vault.delete(scope, name);

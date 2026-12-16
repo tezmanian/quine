@@ -409,6 +409,7 @@ export interface StringSettingDef extends SettingDefBase {
   format?:
     | "chat-channels"
     | "glob-list"
+    | "host-list"
     | "https-url"
     | "liquid-template"
     | "model-name"

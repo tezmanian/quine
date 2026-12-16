@@ -63,6 +63,7 @@ export interface BoolSettingDef extends BaseDef {
 export type StringFormat =
   | "chat-channels"
   | "glob-list"
+  | "host-list"
   | "https-url"
   | "liquid-template"
   | "model-name"
@@ -81,6 +82,7 @@ export type StringFormat =
 export const FORMAT_VALIDATORS: Record<StringFormat, (value: string) => string | null> = {
   "chat-channels": validateChatChannels,
   "glob-list": validateArtifactGlobs,
+  "host-list": validateHostList,
   "https-url": validateHttpsUrl,
   "liquid-template": (value) => validateTemplate(value, SAMPLE_BRANCH_VARS as unknown as Record<string, unknown>),
   "model-name": validateModelName,
@@ -557,6 +559,32 @@ export function validateTeamsPublicUrl(value: string): string | null {
 export function teamsMessagingEndpoint(publicUrl: string): string | undefined {
   const base = publicUrl.trim().replace(/\/+$/, "");
   return base === "" ? undefined : `${base}/api/chat/teams/messages`;
+}
+
+/** Höchstzahl der Einträge in `agentSecrets.allowPlainHttpHosts` und Höchstlänge des Textes */
+export const MAX_PLAIN_HTTP_HOSTS = 20;
+export const MAX_PLAIN_HTTP_HOSTS_LENGTH = 2000;
+/** Rechnername oder IP-Adresse (ohne Schema, Port und Pfad); IPv6 ohne eckige Klammern */
+const HOST_ENTRY = /^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*|[0-9A-Fa-f:]{2,45})$/;
+
+/** Zeilenliste von `agentSecrets.allowPlainHttpHosts` → Rechnernamen (klein geschrieben, ohne leere und doppelte) */
+export function parseHostList(text: string): string[] {
+  const out: string[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const host = line.trim().toLowerCase();
+    if (host !== "" && !out.includes(host)) out.push(host);
+  }
+  return out;
+}
+
+/** Prüft die Zeilenliste: je Zeile ein Rechnername oder eine IP-Adresse, ohne Schema, Port, Pfad oder Platzhalter. Liefert die Meldung (mit Zeilennummer) oder `null`. */
+export function validateHostList(value: string): string | null {
+  for (const [index, line] of value.split(/\r?\n/).entries()) {
+    const host = line.trim();
+    if (host !== "" && !HOST_ENTRY.test(host)) return `Zeile ${index + 1}: nur ein Rechnername oder eine IP-Adresse (ohne http://, Port, Pfad oder Platzhalter)`;
+  }
+  if (parseHostList(value).length > MAX_PLAIN_HTTP_HOSTS) return `Höchstens ${MAX_PLAIN_HTTP_HOSTS} Einträge`;
+  return null;
 }
 
 /** Name eines Tresor-Eintrags (leer = keiner) */
@@ -1090,6 +1118,29 @@ export const REGISTRY: readonly SettingDef[] = [
       "An (Standard): Ist der Pull Request von Quine nicht mergebar, weil er Konflikte mit dem Ziel-Branch hat, führt Quine den Ziel-Branch per Merge in den PR-Branch ein; ein Agent löst dabei nur die Konfliktstellen. Gepusht wird ohne Force, mit genau einem Merge-Commit. Aus: Quine fasst Konflikte nicht an.",
     section: "ci",
     messages: { bool: "conflicts.autoResolve muss true oder false sein" },
+  }),
+  boolSetting({
+    key: "agentSecrets.enabled",
+    scope: "global",
+    default: false,
+    label: "Zugangsdaten der Agenten aus dem Tresor",
+    description:
+      "An: Der Server gibt dem Worker beim Claim die Zugangsdaten des Agenten aus dem Tresor (Bereich „agents“, Überschreibung je Projekt), nur die vom Agent-Plugin deklarierten Namen und nur über https oder an die Rechner der Liste unten. Sie gehen vor die .env des Workers. Aus (Standard): Der Worker nimmt wie bisher nur seine .env.",
+    section: "security",
+    messages: { bool: "agentSecrets.enabled muss true oder false sein" },
+  }),
+  stringSetting({
+    key: "agentSecrets.allowPlainHttpHosts",
+    scope: "global",
+    default: "localhost\n127.0.0.1\n::1\nserver",
+    maxLength: MAX_PLAIN_HTTP_HOSTS_LENGTH,
+    multiline: true,
+    format: "host-list",
+    label: "Rechner für Zugangsdaten ohne https",
+    description:
+      "Ein Rechnername oder eine IP-Adresse je Zeile. Ist die Verbindung des Workers kein https, gibt der Server Zugangsdaten nur aus, wenn der Worker den Server unter einem dieser Namen anspricht (Standard: Loopback und der Compose-Dienst „server“). Hinter einem Proxy mit QUINE_TRUST_PROXY zählt nur https laut X-Forwarded-Proto.",
+    section: "security",
+    messages: { string: "agentSecrets.allowPlainHttpHosts muss ein Text sein" },
   }),
   boolSetting({
     key: "evidence.planner",
@@ -2332,6 +2383,8 @@ export const workerReportSchema = z
     sandboxCleanup: sandboxCleanupSchema.optional(),
     /** Build-Commit des Workers (7 bis 40 Hexzeichen; optional, ältere Worker melden ihn nicht) */
     buildSha: z.string().regex(/^[0-9a-f]{7,40}$/i).optional(),
+    /** Namen der Agent-Zugangsdaten, die in der Umgebung (`.env`) des Workers gesetzt sind; nur Namen, nie Werte (Entscheidung 0048; optional) */
+    agentSecretsEnv: z.array(z.string().regex(/^[A-Za-z0-9_.-]{1,60}$/)).max(50).optional(),
   })
   .strict();
 export type WorkerReport = z.infer<typeof workerReportSchema>;

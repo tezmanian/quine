@@ -93,6 +93,14 @@
       "label": "Wait for missing checks (minutes)",
       "description": "If no CI checks appear for a pull request's head commit after this period (e.g. because workflows are disabled or the PR has a conflict), Quine stops waiting for CI, re-evaluates and writes a note in the pull request once per commit."
     },
+    "agentSecrets_allowPlainHttpHosts": {
+      "label": "Hosts for credentials without https",
+      "description": "One host name or IP address per line. If the worker's connection is not https, the server only hands out credentials when the worker reaches the server under one of these names (default: loopback and the Compose service \"server\"). Behind a proxy with QUINE_TRUST_PROXY only https according to X-Forwarded-Proto counts."
+    },
+    "agentSecrets_enabled": {
+      "label": "Agent credentials from the vault",
+      "description": "On: with the claim the server gives the worker the agent's credentials from the vault (scope \"agents\", per-project override), only the names declared by the agent plugin and only over https or to the hosts of the list below. They take precedence over the worker's .env. Off (default): the worker uses only its .env as before."
+    },
     "evidence_planner": {
       "label": "Evidence in the planner prompt",
       "description": "On: the planner receives shortened, redacted evidence of the project as data (never as instructions) and should cite it in plans with [E:<short-id>] and evidenceIds. Off (default): the planner sees no evidence. Citations in plans are checked regardless."
