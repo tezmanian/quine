@@ -36,6 +36,7 @@ import { WIP_CLEANUP_DELAY_MS, WIP_CLEANUP_INTERVAL_MS, WipCleanup } from "./wip
 import { CiRepair } from "./ci-repair.js";
 import { FlakyTests } from "./flaky-tests.js";
 import { Analyzer, AnalyzerRegistry, ProposalStore } from "./analyzer.js";
+import { AutomationStore, Automations } from "./automations.js";
 import { Learning } from "./learning.js";
 import { LearningEvents, type LearningMode } from "./learning-events.js";
 import { isSystemTask } from "./learning-system.js";
@@ -173,6 +174,8 @@ export interface Quine {
   learning: Learning;
   /** Analyzer-Lauf mit Vorschlagsliste (Entscheidung 0043, Baustein C): `<dataDir>/projects/<id>/proposals.json`; nur Modus clean-room */
   analyzer: Analyzer;
+  /** Automatisierungen je Projekt (Entscheidung 0047, Baustein A): `automations.json` und `automation-runs.json` unter `<dataDir>/projects/<id>/` */
+  automations: Automations;
   /** Verlauf des Ignorierens von Abhängigkeiten (`<dataDir>/ignored-dependencies.json`, Entscheidung 0028) */
   ignoreLog: DependencyIgnoreLog;
   /** Pause einzelner Aufgaben (`<dataDir>/task-pause.json`); kein Teil der Datenbank */
@@ -911,6 +914,30 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     log,
   });
   scheduler.setAnalyzerSource(analyzer);
+  // Automatisierungen (Entscheidung 0047, Baustein A): alles Standard aus; Zeitplan und „nach Merge auf main“, ein Befehl des Projekts in der Sandbox
+  const automationsEnabledDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "automations.enabled" && e.type === "bool");
+  const automationsTimeoutDef = REGISTRY.find((e): e is IntSettingDef => e.key === "automations.timeoutMinutes" && e.type === "int");
+  const automations = new Automations({
+    store: new AutomationStore({ dataDir: config.dataDir, log }),
+    storage: uow.read,
+    systemTask: (tx, project) => learning.systemTask(tx, project),
+    audit,
+    enabled: (projectId) => (automationsEnabledDef ? settings.resolve(automationsEnabledDef, projectId).value === true : false),
+    maxTimeoutMinutes: (projectId) => (automationsTimeoutDef ? settings.resolve(automationsTimeoutDef, projectId).value : 10),
+    redact: (text) => evidence.redact(text),
+    now,
+    log,
+  });
+  scheduler.setAutomationSource(automations);
+  // „Nach Merge auf main“: Ein gemergter PR (auch von Hand gemergt oder beobachtet) merkt für die eingeschalteten Automatisierungen einen Wunsch.
+  bus.onAny((event) => {
+    if (event.type !== "task.status" || event.status !== "done" || event.via !== "merged") return;
+    void (async () => {
+      const task = await storage.tasks.get(event.taskId);
+      if (!task || isSystemTask(task)) return;
+      await automations.noteMerge(task.projectId);
+    })().catch((error: unknown) => reportError(error, "automations"));
+  });
   scheduler.setAnswererSource(clarifications);
   // Mehrere Planer als Varianten (Entscheidung 0036, Baustein C): ab zwei aktiven Planern je Planer ein Plan, die Prüfer bewerten alle
   const planOutcomes = new PlanOutcomes({ dataDir: config.dataDir, log });
@@ -948,7 +975,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   const checkOutcome = new CheckOutcomeReports({ trackers, log });
   const evidencePlannerDef = REGISTRY.find((e) => e.key === "evidence.planner");
   const evidencePlanner = (projectId: string): boolean => (evidencePlannerDef ? settings.resolve(evidencePlannerDef, projectId).value === true : false);
-  const worker = new WorkerService({ analyzer, evidence, evidencePlanner, ciAllowChanges, planCheck, ciHold, checkOutcome, planOutcomes, splits: taskSplits, owners, uow, branchNames, ticketKinds, scheduler, planReviews, planVariants, learning, clarifications, runUsage, paused: isPaused, systemPaused: () => systemPause.isPaused(), outsideHours, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, artifacts, preview: previewReports, quality, ci, fixes: conflicts, decisions, agentOptions, runAgents, overrides: runOverrides, projectSkills, mcp, repos, prGroups, mcpRuns, agentSecrets, review: reviewAgent, now, log });
+  const worker = new WorkerService({ analyzer, automations, evidence, evidencePlanner, ciAllowChanges, planCheck, ciHold, checkOutcome, planOutcomes, splits: taskSplits, owners, uow, branchNames, ticketKinds, scheduler, planReviews, planVariants, learning, clarifications, runUsage, paused: isPaused, systemPaused: () => systemPause.isPaused(), outsideHours, allowedWorkers, taskPaused: (id) => taskPauses.isPaused(id), workflow, config, pullRequests, history, patches, artifacts, preview: previewReports, quality, ci, fixes: conflicts, decisions, agentOptions, runAgents, overrides: runOverrides, projectSkills, mcp, repos, prGroups, mcpRuns, agentSecrets, review: reviewAgent, now, log });
   pullRequests.setWorker(worker);
   const ignoreLog = new DependencyIgnoreLog({ dataDir: config.dataDir, log });
   const tasks = new TaskService({ onArchived: (taskId) => quality.forgetTask(taskId), uow, workflow, worker, planReviews, splits: taskSplits, scm, trackers, log, now, ignoreLog, pauses: taskPauses, archive: taskArchive, learning: learningEvents, stats: reviewStats, runOverrides, overrideAgentRole: (projectId, agentId) => agents.effectiveCached(projectId).find((a) => a.id === agentId && a.enabled)?.role, autoTriage: options.autoTriage ?? true });
@@ -1208,6 +1235,7 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
     reviewStats,
     learning,
     analyzer,
+    automations,
     ignoreLog,
     taskPauses,
     systemPause,

@@ -235,6 +235,18 @@ export interface ClaimResponse {
   answerer?: AnswererInfo;
   /** Nur bei Jobs der Art `analyze` (Entscheidung 0043, Baustein C): Modus (nur `clean-room`), Obergrenze der Vorschläge und der MCP-Server des Analyzer-Plugins; keine Zugangsdaten */
   analyzer?: AnalyzerInfo;
+  /** Nur bei Jobs der Art `automation` (Entscheidung 0047, Baustein A): Name, Befehl, Zeitlimit, Auslöser und Stand (main); keine Zugangsdaten */
+  automation?: AutomationInfo;
+}
+
+export interface AutomationInfo {
+  automationId: string;
+  name: string;
+  type: string;
+  trigger: "schedule" | "after-merge" | "manual";
+  command: string;
+  timeoutMinutes: number;
+  ref: "main";
 }
 
 export interface AnalyzerInfo {
@@ -298,6 +310,8 @@ export interface CompleteResult {
   questions?: unknown;
   /** Inhalt von `analysis.json` eines analyze-Jobs (Entscheidung 0043, Baustein C): roh, der Server prüft, entschärft und schwärzt ihn */
   analysis?: unknown;
+  /** Rohe Meldung eines automation-Jobs (Entscheidung 0047, Baustein A): Ausgabe, Exit-Code, Dauer, Hinweise; der Server wertet aus, der Worker nie */
+  automation?: { output: string; exitCode: number | null; durationMs: number; hints: ("timeout" | "network")[]; truncated: boolean };
   /** Inhalt von `answers.json` eines answerer-Jobs (Entscheidung 0034, Baustein B): roh, der Server prüft und entschärft ihn */
   answers?: unknown;
   summary?: string;
