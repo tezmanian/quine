@@ -520,10 +520,16 @@ quine.example.org {
         method POST
         path /api/chat/teams/messages
     }
-    reverse_proxy @teams 127.0.0.1:3004
-    respond 404
+    handle @teams {
+        reverse_proxy 127.0.0.1:3004
+    }
+    handle {
+        respond 404
+    }
 }
 ```
+
+Die `handle`-Blöcke sind nötig: Caddy ordnet `respond` vor `reverse_proxy`, ein einzelnes `respond 404` würde sonst auch den Teams-Pfad abfangen.
 
 Entsprechend nginx: `location = /api/chat/teams/messages { limit_except POST { deny all; } proxy_pass http://127.0.0.1:3004; }` und für alles andere `return 404;`. Setze `QUINE_TRUST_PROXY=1` nur hinter einem vertrauenswürdigen Proxy, damit die Ratenbegrenzung (300 Aufrufe je Minute und Client-Adresse) die echte Adresse sieht; sonst teilen sich alle Zustellungen ein Fenster.
 
