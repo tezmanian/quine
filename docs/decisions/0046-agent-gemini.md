@@ -1,6 +1,6 @@
 # Entscheidung 0046: Agent-Plugin für die Gemini CLI
 
-Stand: 2026-12-14 · **Entwurf, wartet auf Freigabe durch den Betreiber.** Anlass: Ticket „Neues Plugin plugins/agent-gemini: Gemini CLI“, der dritte Agent neben `agent-claude-code` und `agent-codex`. Umgesetzt wird erst nach der Freigabe; bis dahin ohne Label `quine`. Dieser Entwurf enthält keinen Code.
+Stand: 2026-12-14 · **freigegeben durch den Betreiber (16.12.2026, 15:52); die offenen Punkte gelten mit den Annahmen dieses Entwurfs.** Anlass: Ticket „Neues Plugin plugins/agent-gemini: Gemini CLI“, der dritte Agent neben `agent-claude-code` und `agent-codex`. Umgesetzt wird erst nach der Freigabe; bis dahin ohne Label `quine`. Dieser Entwurf enthält keinen Code.
 
 ## Ausgangslage
 
