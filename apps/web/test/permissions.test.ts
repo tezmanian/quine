@@ -141,3 +141,13 @@ describe("configureMcp ist eine globale Admin-Aktion", () => {
     expect(can(maintainer, "configureMcp", "p1")).toBe(false);
   });
 });
+
+describe("configureAgentSecrets ist eine globale Admin-Aktion", () => {
+  it("gilt auch mit Projekt-ID nach den globalen Rechten, nicht nach der Projektrolle", () => {
+    const admin = { actions: { configureAgentSecrets: true }, projects: { p1: { role: "maintainer" as const, rights: [], actions: {} } } };
+    expect(can(admin, "configureAgentSecrets", "p1")).toBe(true);
+    const maintainer = { actions: {}, projects: { p1: { role: "maintainer" as const, rights: [], actions: { configureAgentSecrets: true } } } };
+    expect(can(maintainer, "configureAgentSecrets", "p1")).toBe(false);
+    expect(can(undefined, "configureAgentSecrets")).toBe(false);
+  });
+});

@@ -1061,6 +1061,75 @@ export async function deleteSecretAction(_prev: McpActionState | undefined, form
   return { ok: true, message: await tr("mcp.secrets.deleted", { name }) };
 }
 
+// ---- Zugangsdaten der Agenten (Entscheidung 0048, Baustein C) ----------------------------------------------------------------
+
+/**
+ * Ergebnis der Aktionen für Zugangsdaten der Agenten. Der Wert steht nie darin: weder die Eingabe noch eine Antwort des Servers wird
+ * zurückgegeben; Fehler sind übersetzte Texte ohne Serverdetails. `test`: nur Erfolg/Fehler und die Art der Prüfung.
+ */
+export interface AgentSecretActionState extends ActionState {
+  name?: string;
+  test?: { ok: boolean; mode: "format" | "env" | "none" };
+}
+
+const agentSecretPaths = (projectId: string): string[] => (projectId === "" ? ["/admin/agents"] : [`/projects/${projectId}`]);
+
+async function agentSecretFail(error: unknown): Promise<AgentSecretActionState> {
+  if (error instanceof ServerError) {
+    const known: Record<string, string> = { secrets_unavailable: "unavailable", agent_secret_invalid: "invalid", agent_secret_unknown: "unknown" };
+    const code = known[error.code];
+    if (code !== undefined && (error.status === 503 || error.status === 400 || error.status === 404)) return { ok: false, error: await tr(`agentSecrets.error.${code}`) };
+    if (error.status === 403) return { ok: false, error: await tr("agentSecrets.error.forbidden") };
+    return { ok: false, error: await tr("agentSecrets.error.failed") };
+  }
+  if (isRedirect(error)) throw error;
+  return { ok: false, error: await tr("actions.unexpected") };
+}
+
+/** Setzt oder ersetzt eine Zugangsangabe (Felder `name`, `value`, optional `projectId`). Der Wert geht nur zum Server. */
+export async function setAgentSecretAction(_prev: AgentSecretActionState | undefined, form: FormData): Promise<AgentSecretActionState> {
+  const { formProblem } = await import("@/lib/agent-secrets");
+  const name = text(form, "name").trim();
+  const projectId = text(form, "projectId");
+  const problem = formProblem(name, text(form, "value"));
+  if (problem !== undefined) return { ok: false, error: await tr(`agentSecrets.error.${problem}`) };
+  try {
+    await api.putAgentSecret(name, text(form, "value"), projectId === "" ? undefined : projectId);
+  } catch (error) {
+    return await agentSecretFail(error);
+  }
+  for (const path of agentSecretPaths(projectId)) revalidatePath(path);
+  return { ok: true, name, message: await tr("agentSecrets.saved", { name }) };
+}
+
+/** Löscht den Wert im Tresor (Felder `name`, `confirm`=yes, optional `projectId`); danach gilt die nächste Quelle, zuletzt `.env` */
+export async function deleteAgentSecretAction(_prev: AgentSecretActionState | undefined, form: FormData): Promise<AgentSecretActionState> {
+  const name = text(form, "name").trim();
+  const projectId = text(form, "projectId");
+  if (name === "") return { ok: false, error: await tr("agentSecrets.error.name") };
+  if (text(form, "confirm") !== "yes") return { ok: false, error: await tr("agentSecrets.error.confirm") };
+  try {
+    await api.deleteAgentSecret(name, projectId === "" ? undefined : projectId);
+  } catch (error) {
+    return await agentSecretFail(error);
+  }
+  for (const path of agentSecretPaths(projectId)) revalidatePath(path);
+  return { ok: true, name, message: await tr("agentSecrets.deleted", { name }) };
+}
+
+/** „Anmeldung testen“: nur Form, kein Anbieteraufruf. Zurück kommen nur Erfolg/Fehler und die Art der Prüfung. */
+export async function testAgentSecretAction(_prev: AgentSecretActionState | undefined, form: FormData): Promise<AgentSecretActionState> {
+  const name = text(form, "name").trim();
+  const projectId = text(form, "projectId");
+  if (name === "") return { ok: false, error: await tr("agentSecrets.error.name") };
+  try {
+    const result = await api.testAgentSecret(name, projectId === "" ? undefined : projectId);
+    return { ok: true, name, test: { ok: result.ok === true, mode: result.mode === "env" || result.mode === "none" ? result.mode : "format" } };
+  } catch (error) {
+    return await agentSecretFail(error);
+  }
+}
+
 // ---- Benachrichtigungen ---------------------------------------------------------------------------------------------------
 
 const notificationsPath = (projectId: string): string => (projectId === "" ? "/admin/notifications" : `/projects/${projectId}`);
