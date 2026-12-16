@@ -20,6 +20,7 @@ export const GLOBAL_ACTIONS: readonly Action[] = [
   "manageUsers",
   "transferData",
   "viewSystem",
+  "configureAgentSecrets",
   "configureMcp",
   "manageNotificationTemplates",
 ];

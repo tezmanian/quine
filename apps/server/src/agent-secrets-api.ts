@@ -106,6 +106,42 @@ export function mountAgentSecrets(api: Hono, quine: Quine, actorOf: (c: Context)
       return kind === "set" && meta ? c.json({ name, scope: projectId === undefined ? "global" : "project", updatedBy: meta.updatedBy, updatedAt: meta.updatedAt }) : c.body(null, 204);
     });
   };
+  /**
+   * „Anmeldung testen“: prüft nur die Form des gültigen Tresorwerts (Rangfolge Projekt, agents). Kein Aufruf beim Anbieter, kein Lauf,
+   * keine Quota. Die Antwort enthält nie den Wert, seine Länge oder eine Prüfsumme: `mode` ist `format` (Tresorwert geprüft), `env`
+   * (Wert aus `.env`, vom Server nicht prüfbar) oder `none` (nichts gesetzt).
+   */
+  const test = async (c: Context): Promise<Response> => {
+    const name = c.req.param("name") ?? "";
+    const projectId = c.req.param("id");
+    helpers.annotate(c, {
+      action: "agent_secret.test",
+      target: { type: "agent-secret", id: `${projectId ?? "global"}/${name}`.slice(0, 200) },
+      detail: projectId === undefined ? "Bereich global" : "Bereich Projekt",
+      ...(projectId === undefined ? {} : { projectId }),
+    });
+    return guard(async () => {
+      if (projectId !== undefined) await requireProject(projectId);
+      requireName(name);
+      requireKey();
+      c.header("Cache-Control", "no-store");
+      let found: { value: string } | undefined;
+      for (const scope of projectId === undefined ? [AGENTS_SCOPE] : [projectId, AGENTS_SCOPE]) {
+        const hit = await vault.resolveWithVersion(scope, name);
+        if (hit !== undefined && hit.value.trim() !== "") {
+          found = hit;
+          break;
+        }
+      }
+      if (found === undefined) return c.json({ ok: false, mode: agentSecrets.envState(name) === "set" ? "env" : "none" });
+      const known = quine.secrets().filter((v) => !agentSecrets.isMasked(v));
+      const ok = isRotating(name) ? checkRefreshedValue(found.value, known).ok : !/\s/.test(found.value);
+      return c.json({ ok, mode: "format" });
+    });
+  };
+  api.post("/agent-secrets/:name/test", test);
+  api.post("/projects/:id/agent-secrets/:name/test", test);
+
   api.put("/agent-secrets/:name", write("set"));
   api.delete("/agent-secrets/:name", write("delete"));
   api.put("/projects/:id/agent-secrets/:name", write("set"));

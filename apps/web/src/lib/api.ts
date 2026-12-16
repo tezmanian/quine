@@ -23,6 +23,8 @@ import type {
   AgentFields,
   AgentHistoryEntry,
   AgentRoleId,
+  AgentSecretTestView,
+  AgentSecretsView,
   AgentsView,
   AuditPageView,
   ChangesView,
@@ -457,3 +459,12 @@ export async function getChatOrigin(taskId: string): Promise<ChatOrigin | undefi
     throw error;
   }
 }
+
+// ---- Zugangsdaten der Agenten (Entscheidung 0048, Baustein C) ----
+const agentSecretPath = (name: string, projectId?: string): string => (projectId === undefined ? `/api/agent-secrets/${enc(name)}` : `/api/projects/${enc(projectId)}/agent-secrets/${enc(name)}`);
+export const getAgentSecrets = (projectId?: string): Promise<AgentSecretsView> => serverFetch(projectId === undefined ? "/api/agent-secrets" : `/api/agent-secrets?projectId=${enc(projectId)}`);
+/** Setzt oder ersetzt eine Zugangsangabe. Der Wert geht nur in diesen Aufruf (aus einer Server-Aktion); die Antwort enthält ihn nie. */
+export const putAgentSecret = (name: string, value: string, projectId?: string): Promise<{ name: string; scope: string; updatedBy: string; updatedAt: string }> =>
+  serverFetch(agentSecretPath(name, projectId), { method: "PUT", body: { value } });
+export const deleteAgentSecret = (name: string, projectId?: string): Promise<void> => serverFetch(agentSecretPath(name, projectId), { method: "DELETE" });
+export const testAgentSecret = (name: string, projectId?: string): Promise<AgentSecretTestView> => serverFetch(`${agentSecretPath(name, projectId)}/test`, { method: "POST", body: {} });

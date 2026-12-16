@@ -143,6 +143,52 @@ describe("Verwaltung der Zugangsdaten der Agenten", () => {
   });
 });
 
+describe("Anmeldung testen (nur Form)", () => {
+  interface Tested {
+    ok: boolean;
+    mode: string;
+  }
+  it("prüft den gültigen Tresorwert (Projekt vor global), antwortet nur mit ok und mode, nie mit Wert oder Länge", async () => {
+    const h = await setup({ extraPlugins: ["agent-fake"], env: { QUINE_SECRETS_KEY: KEY } });
+    const p = await h.project();
+    const value = token("test");
+    expect((await h.api<Tested>("POST", "/api/agent-secrets/FAKE_AGENT_TOKEN/test")).json).toEqual({ ok: false, mode: "none" });
+    await h.api("PUT", "/api/agent-secrets/FAKE_AGENT_TOKEN", { value });
+    const r = await h.api<Tested>("POST", "/api/agent-secrets/FAKE_AGENT_TOKEN/test");
+    expect(r.status).toBe(200);
+    expect(r.json).toEqual({ ok: true, mode: "format" });
+    expect(JSON.stringify(r.json)).not.toContain(value);
+    // Projektseite ohne Überschreibung: gilt der globale Wert
+    expect((await h.api<Tested>("POST", `/api/projects/${p.id}/agent-secrets/FAKE_AGENT_TOKEN/test`)).json).toEqual({ ok: true, mode: "format" });
+    // rotierender Name: auth.json-Form
+    await h.api("PUT", "/api/agent-secrets/CODEX_AUTH_JSON", { value: authJson(token("acc"), token("ref")) });
+    expect((await h.api<Tested>("POST", "/api/agent-secrets/CODEX_AUTH_JSON/test")).json).toEqual({ ok: true, mode: "format" });
+    // kein Agent-Lauf, keine Änderung am Wert
+    expect((await h.quine.vault.resolveWithVersion("agents", "FAKE_AGENT_TOKEN"))?.value).toBe(value);
+  });
+
+  it("Wert aus .env ist nicht prüfbar; 404 für unbekannte Namen und Projekte; 503 ohne Schlüssel", async () => {
+    const h = await setup({ extraPlugins: ["agent-fake"], env: { QUINE_SECRETS_KEY: KEY } });
+    await h.worker("/settings", { workerId: "w1", effective: { "worker.concurrency": { value: 1, source: "default" }, "agent.timeoutMs": { value: 1000, source: "default" } }, agentSecretsEnv: ["FAKE_AGENT_TOKEN"] });
+    expect((await h.api<Tested>("POST", "/api/agent-secrets/FAKE_AGENT_TOKEN/test")).json).toEqual({ ok: false, mode: "env" });
+    expect((await h.api<{ error: { code: string } }>("POST", "/api/agent-secrets/GH_TOKEN/test")).json.error.code).toBe("agent_secret_unknown");
+    expect((await h.api("POST", "/api/projects/gibt-es-nicht/agent-secrets/FAKE_AGENT_TOKEN/test")).status).toBe(404);
+    const g = await setup({ extraPlugins: ["agent-fake"] });
+    const r = await g.api<{ error: { code: string } }>("POST", "/api/agent-secrets/FAKE_AGENT_TOKEN/test");
+    expect([r.status, r.json.error.code]).toEqual([503, "secrets_unavailable"]);
+  });
+
+  it("Wert mit falscher Form: ok=false; Audit agent_secret.test nur mit Name und Bereich", async () => {
+    const h = await setup({ extraPlugins: ["agent-fake"], env: { QUINE_SECRETS_KEY: KEY } });
+    const value = token("form");
+    await h.quine.vault.set("agents", "CODEX_AUTH_JSON", "kein-json-" + value, "system");
+    expect((await h.api<Tested>("POST", "/api/agent-secrets/CODEX_AUTH_JSON/test")).json).toEqual({ ok: false, mode: "format" });
+    const entries = (await audit(h)).filter((e) => e.action === "agent_secret.test");
+    expect(entries.map((e) => [e.target.id, e.detail, e.result])).toEqual([["global/CODEX_AUTH_JSON", "Bereich global", "ok"]]);
+    expect(auditText(h)).not.toContain(value);
+  });
+});
+
 describe("Rechte auf allen Wegen", () => {
   it("nur Admin: Maintainer, Member, Viewer bekommen 403 (Lesen, Setzen, Löschen)", async () => {
     const r = await roleSetup({ extraPlugins: ["agent-fake"], env: { QUINE_BOOTSTRAP_ADMIN: "ada", QUINE_SECRETS_KEY: KEY } });
@@ -153,6 +199,8 @@ describe("Rechte auf allen Wegen", () => {
       ["DELETE", "/api/agent-secrets/FAKE_AGENT_TOKEN", undefined],
       ["PUT", `/api/projects/${p.id}/agent-secrets/FAKE_AGENT_TOKEN`, { value: token("a") }],
       ["DELETE", `/api/projects/${p.id}/agent-secrets/FAKE_AGENT_TOKEN`, undefined],
+      ["POST", "/api/agent-secrets/FAKE_AGENT_TOKEN/test", undefined],
+      ["POST", `/api/projects/${p.id}/agent-secrets/FAKE_AGENT_TOKEN/test`, undefined],
     ];
     for (const role of ["maintainer", "member", "viewer"] as const) {
       for (const [m, path, body] of calls) expect([role, m, path, (await r.as[role](m, path, body)).status]).toEqual([role, m, path, 403]);
@@ -170,6 +218,8 @@ describe("Rechte auf allen Wegen", () => {
       "DELETE /api/agent-secrets/:name",
       "PUT /api/projects/:id/agent-secrets/:name",
       "DELETE /api/projects/:id/agent-secrets/:name",
+      "POST /api/agent-secrets/:name/test",
+      "POST /api/projects/:id/agent-secrets/:name/test",
     ]);
     const r = await roleSetup({ extraPlugins: ["agent-fake"], env: { QUINE_BOOTSTRAP_ADMIN: "ada", QUINE_SECRETS_KEY: KEY } });
     const created = await r.as.admin<{ token: string }>("POST", "/api/api-tokens", { name: "begrenzt", role: "member" });

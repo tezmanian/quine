@@ -43,7 +43,7 @@ Alles mit der echten CLI 2.1.330 im Image und echtem Docker (Windows 11, Docker 
 - **`--verbose` ist nötig:** Ohne meldet die CLI `Error: When using --print, --output-format=stream-json requires --verbose` (aufgezeichnet, auch vom Skript automatisch geprüft).
 - **Streams aufgezeichnet:** ohne Token (`real-not-logged-in.jsonl`) und mit ungültigem Token (`real-invalid-token.jsonl`): `system/init` (mit `claude_code_version`, `model`, `tools`), `system/api_retry`, synthetische `assistant`-Nachricht mit `error`, `result` mit `is_error: true` (aber `subtype: "success"`), Exitcode 1. Der Adapter macht daraus je ein `done { ok: false }` mit der Meldung der CLI.
 - **Netz:** Mit nur `api.anthropic.com` in der Allowlist erreicht die CLI die API durch den Egress-Proxy (echte 401-Antwort auf das ungültige Test-Token).
-- **Verdrahtung gegen die echte Sandbox** (`test/e2e-docker.test.ts`, Ersatz-`claude` als Skript): Ereignisse kommen fortlaufend an; Argumente, stdin und env stimmen im Container; das Token liegt nur in der Umgebung dieses Prozesses (nicht in `docker inspect`, nicht in Argumenten); das Konfigurationsverzeichnis ist frisch, Modus 700, auf tmpfs und danach gelöscht; die MCP-Konfiguration kommt als Datei, nicht auf die Befehlszeile; `cancel` und Zeitlimit beenden den Prozess und liefern `done { ok: false }`.
+- **Verdrahtung gegen die echte Sandbox** (`test/e2e-docker.test.ts`, Ersatz-`claude` als Skript): Ereignisse kommen fortlaufend an; Argumente, stdin und env stimmen im Container; das Token liegt nur in der Umgebung dieses Prozesses (nicht in `docker inspect`, nicht in Argumenten); das Konfigurationsverzeichnis ist frisch, Modus 700, auf tmpfs und danach gelöscht; die MCP-Konfiguration kommt als Datei, nicht auf die Befehlszeile; `cancel` und Zeitlimit beenden den Prozess und liefern `done { ok: false }`. Ist Docker oder das Image nicht lieferbar (`docker_unavailable`, `image_failed`, `create_failed` beim Warmup), wird der Test mit Warnung übersprungen.
 - **Trockenlauf von `try-run`** mit absichtlich ungültigem Token: Das Skript läuft komplett durch (Sandbox, `--verbose`-Prüfung, Lauf, Bericht, Aufräumen) und endet mit Exitcode 1; ohne Token mit Exitcode 2 und Anleitung.
 - Die Anmeldedatei des Hosts (`~/.claude/.credentials.json`) blieb dabei unverändert (Größe und Zeit, ohne sie zu lesen). Dass sie bei einem echten Lauf unverändert bleibt, ist wegen der gewählten Bauweise (kein Einhängen des Anmeldeordners) zu erwarten, aber erst mit dem echten Lauf belegt.
 
@@ -56,6 +56,17 @@ Aufbau: temporäres Repo mit `.claude/agents/pr-agent.md` (nur im Arbeitsbaum), 
 - Ohne Wirkung auf die Liste blieben: `--disallowedTools "Task(pr-agent)"` und `"Agent(pr-agent)"`, `--settings '{"permissions":{"deny":["Task(pr-agent)"]}}'`, `--settings '{"disableAllAgents":true}'`, `--agents '{"pr-agent":…}'`, `--allowedTools "Task(general-purpose)"`.
 - Damit lässt sich „Definitionen des PR-Branches wirken nie“ nicht belegen. Vorgabe der Freigabe: Funktion bleibt aus (`Task` gesperrt, `capabilities.subagents = false`), Punkt in `inbox/`.
 - **Nicht geprüft** (braucht einen echten Lauf mit Token): Ablehnung durch einen `PreToolUse`-Hook, `parent_tool_use_id` im Stream, Plugin-Ordner `agents/`, Kosten/`modelUsage` mit Subagent.
+
+## Subagents: Definitionen des Arbeitsbaums ausblenden (Entscheidung 0049, Baustein A), geprüft 2026-12-16 mit CLI 2.1.330 ohne Token
+
+Aufbau: temporäres Repo mit `.claude/agents/pr-agent.md`, `CLAUDE_CONFIG_DIR` auf einen leeren Ordner, Aufruf `claude -p --output-format stream-json --verbose --setting-sources project --permission-prompts none`, gelesen wurde die erste Zeile (`system/init`, Feld `agents`); kein API-Aufruf. Automatisiert in `test/init-agents.test.ts` (läuft nur mit `claude` 2.1.330), aufgezeichnet in `test/fixtures/real-init-*.jsonl`.
+
+- Ohne Ausblenden: `agents` = `claude, Explore, general-purpose, Plan, pr-agent, statusline-setup` (**rot**: `pr-agent` aus dem Arbeitsbaum).
+- Nach `hideWorktreeAgents` (Ordner in das Konfigurationsverzeichnis verschoben): `agents` = `claude, Explore, general-purpose, Plan, statusline-setup` (**grün**, `unexpectedAgents` leer). Nach `restoreWorktreeAgents` liegt die Datei wieder da.
+- Das Werkzeug heißt in `init.tools` weiterhin `Task` (nicht `Agent`).
+- `--disallowedTools "Agent(<name>)"` ändert `init.agents` nicht (wie bereits gemessen); die Liste bleibt gleich.
+- **Nicht geprüft** (braucht einen echten Lauf mit Token): ob `Agent(<name>)`/`Task(<name>)` den **Aufruf** ablehnt; Umgebungsvariablen `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH`, `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`, Hintergrund-Wartezeit (Bausteine B/E). Nicht geklärt, ob die CLI Definitionen aus anderen Quellen lädt (`~/.claude/agents` im Konfigurationsverzeichnis ist leer, Elternordner des Klons); in der Messung kamen nur die eingebauten Namen vor.
+- Die Funktion bleibt aus (`capabilities.subagents = false`).
 
 ## Nicht belegt (nur nach Dokumentation oder Annahme)
 

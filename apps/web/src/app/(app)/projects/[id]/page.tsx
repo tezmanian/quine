@@ -27,11 +27,12 @@ import { ProjectGeneralFields } from "@/components/project-forms";
 import { SettingsForm, type FormSection } from "@/components/settings-form";
 import { AgentsBoard, type CopyOption } from "@/components/agents-board";
 import { AgentForm } from "@/components/agent-form";
+import { AgentSecretsBoard } from "@/components/agent-secrets-board";
 import { McpServers } from "@/components/mcp-servers";
 import { parseChannels } from "@/lib/chat-channels";
 import { agentPluginNames, capabilitiesOf, withoutLegacyAgentSettings } from "@/lib/agents";
 import { AGENT_ROLE_IDS, type AgentRoleId } from "@/lib/types";
-import { getFlakyTests, getLearning, getProposals, getReviewStats, getProject, getAgentHistory, getProjectAgents, listMcpServers, listMcpTemplates, listProjects, listSecrets, getProjectSettings, getProjectMembers, getProjectMembersHistory, getProjectRepos, getProjectNotifications, getNotificationTemplates, listSecretNames, getSettings, listPlugins, listTasksPage } from "@/lib/api";
+import { getAgentSecrets, getFlakyTests, getLearning, getProposals, getReviewStats, getProject, getAgentHistory, getProjectAgents, listMcpServers, listMcpTemplates, listProjects, listSecrets, getProjectSettings, getProjectMembers, getProjectMembersHistory, getProjectRepos, getProjectNotifications, getNotificationTemplates, listSecretNames, getSettings, listPlugins, listTasksPage } from "@/lib/api";
 import { isPaused } from "@/lib/pause";
 import { pageInfo } from "@/lib/archive";
 import { PAGE_SIZE, parseProjectTaskParams, projectApiParams, projectSortHref, projectTasksHref, type ProjectSortKey } from "@/lib/project-tasks";
@@ -104,7 +105,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
         current={tab}
         items={TABS.filter((tab) => (tab.id !== "members" || mayManageMembers) && (tab.id !== "repos" || mayManageRepos)).map((tab) => ({ id: tab.id, label: t(tab.label), href: tab.id === "overview" ? `/projects/${id}` : `/projects/${id}?tab=${tab.id}` }))}
       />
-      {tab === "overview" ? <Overview projectId={id} project={project} query={query} /> : tab === "agents" ? <AgentsTab projectId={id} query={query} plugins={plugins} mayConfigureMcp={can(me, "configureMcp")} /> : tab === "members" ? <MembersTab projectId={id} allowed={mayManageMembers} /> : tab === "repos" ? <ReposTab projectId={id} allowed={mayManageRepos} /> : tab === "notifications" ? <NotificationsTab projectId={id} canTemplates={can(me, "manageNotificationTemplates")} /> : <ProjectSettings projectId={id} />}
+      {tab === "overview" ? <Overview projectId={id} project={project} query={query} /> : tab === "agents" ? <AgentsTab projectId={id} query={query} plugins={plugins} mayConfigureMcp={can(me, "configureMcp")} mayConfigureSecrets={can(me, "configureAgentSecrets")} /> : tab === "members" ? <MembersTab projectId={id} allowed={mayManageMembers} /> : tab === "repos" ? <ReposTab projectId={id} allowed={mayManageRepos} /> : tab === "notifications" ? <NotificationsTab projectId={id} canTemplates={can(me, "manageNotificationTemplates")} /> : <ProjectSettings projectId={id} />}
     </div>
     </ProjectScope>
   );
@@ -319,7 +320,7 @@ const first = (v: string | string[] | undefined): string | undefined => (Array.i
  * Reiter „Agenten“ (Entscheidung 0036, Baustein B): ohne `agent` die Rollen-Karten; `?agent=<id>` bearbeitet einen Agenten,
  * `?agent=new&role=<rolle>` legt einen neuen an. Die Felder, die das Plugin nicht kann (`capabilities`), erscheinen nicht.
  */
-async function AgentsTab({ projectId, query, plugins, mayConfigureMcp }: { projectId: string; query: Record<string, string | string[] | undefined>; plugins: Awaited<ReturnType<typeof listPlugins>>; mayConfigureMcp: boolean }) {
+async function AgentsTab({ projectId, query, plugins, mayConfigureMcp, mayConfigureSecrets }: { projectId: string; query: Record<string, string | string[] | undefined>; plugins: Awaited<ReturnType<typeof listPlugins>>; mayConfigureMcp: boolean; mayConfigureSecrets: boolean }) {
   const { t } = await getT();
   let view;
   try {
@@ -376,8 +377,23 @@ async function AgentsTab({ projectId, query, plugins, mayConfigureMcp }: { proje
     <div className="space-y-6">
       <AgentsBoard projectId={projectId} view={view} copyOptions={copyOptions} />
       <McpSection projectId={projectId} agents={view.agents} admin={mayConfigureMcp} />
+      {mayConfigureSecrets && <AgentSecretsSection projectId={projectId} />}
     </div>
   );
+}
+
+/** Überschreibung der Zugangsdaten der Agenten für dieses Projekt (Entscheidung 0048); nur Admins, ein Ladefehler zeigt einen Hinweis */
+async function AgentSecretsSection({ projectId }: { projectId: string }) {
+  const { t } = await getT();
+  const view = await getAgentSecrets(projectId).catch(() => undefined);
+  if (!view) {
+    return (
+      <p role="alert" className="text-sm text-red-700" data-testid="agent-secrets-error">
+        {t("agentSecrets.loadError")}
+      </p>
+    );
+  }
+  return <AgentSecretsBoard view={view} projectId={projectId} />;
 }
 
 /** Abschnitt „MCP-Server“: Admins voll (Server, Vorlagen, Metadaten der Geheimnisse); andere nur lesend, wenn der Server die Liste herausgibt (Maintainer), sonst ohne Abschnitt; Fehler zeigen Admins einen Hinweis statt der Seite abzustürzen */
