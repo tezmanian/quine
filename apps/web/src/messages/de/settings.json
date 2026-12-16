@@ -93,6 +93,14 @@
       "label": "Wartezeit auf fehlende Checks (Minuten)",
       "description": "Erscheinen für den Kopf-Commit eines Pull Requests nach dieser Frist keine CI-Checks (z. B. weil Workflows deaktiviert sind oder der PR einen Konflikt hat), wartet Quine nicht länger auf die CI, bewertet neu und schreibt einmal je Commit einen Hinweis in den Pull Request."
     },
+    "agentSecrets_allowPlainHttpHosts": {
+      "label": "Rechner für Zugangsdaten ohne https",
+      "description": "Ein Rechnername oder eine IP-Adresse je Zeile. Ist die Verbindung des Workers kein https, gibt der Server Zugangsdaten nur aus, wenn der Worker den Server unter einem dieser Namen anspricht (Standard: Loopback und der Compose-Dienst „server“). Hinter einem Proxy mit QUINE_TRUST_PROXY zählt nur https laut X-Forwarded-Proto."
+    },
+    "agentSecrets_enabled": {
+      "label": "Zugangsdaten der Agenten aus dem Tresor",
+      "description": "An: Der Server gibt dem Worker beim Claim die Zugangsdaten des Agenten aus dem Tresor (Bereich „agents“, Überschreibung je Projekt), nur die vom Agent-Plugin deklarierten Namen und nur über https oder an die Rechner der Liste unten. Sie gehen vor die .env des Workers. Aus (Standard): Der Worker nimmt wie bisher nur seine .env."
+    },
     "evidence_planner": {
       "label": "Nachweise im Planer-Prompt",
       "description": "An: Der Planer bekommt gekürzte, geschwärzte Nachweise des Projekts als Daten (nie als Anweisung) und soll sie in Plänen mit [E:<kurz-id>] und evidenceIds zitieren. Aus (Standard): Der Planer sieht keine Nachweise. Zitate in Plänen werden unabhängig davon geprüft."
