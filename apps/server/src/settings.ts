@@ -190,6 +190,12 @@ export const SECTIONS: readonly SettingsSectionDef[] = [
       "Ein Analyzer-Plugin liest das Repo und schlägt Aufgaben mit Nachweisen vor (Entscheidung 0043, Baustein C). Standard: aus. Nur Modus clean-room (Beschreibungen, keine Code-Ausschnitte). Der Lauf startet nur von Hand; aus einem Vorschlag wird erst durch Bestätigen eines Menschen eine Aufgabe.",
   },
   {
+    id: "automations",
+    title: "Automatisierungen",
+    description:
+      "Je Projekt prüfen Automatisierungen auf einen Auslöser hin (Zeitplan oder nach Merge auf main) mit einem Befehl des Projekts in der Sandbox, ohne Zugangsdaten und mit Zeitlimit (Entscheidung 0047, Baustein A). Standard: aus. Es gibt keinen eingebauten Befehl; die Automatisierungen selbst werden je Projekt angelegt.",
+  },
+  {
     id: "owners",
     title: "Zuständigkeit (CODEOWNERS)",
     description:
@@ -1826,6 +1832,28 @@ export const REGISTRY: readonly SettingDef[] = [
     label: "Analyzer-Plugin",
     description: "Name des geladenen Plugins mit dem Erweiterungspunkt analyzer. Leer (Standard): keins, kein Analyse-Lauf.",
     section: "analyzer",
+  }),
+  boolSetting({
+    key: "automations.enabled",
+    scope: "project",
+    default: false,
+    label: "Automatisierungen einschalten",
+    description:
+      "An: Die Automatisierungen dieses Projekts, die selbst eingeschaltet sind, laufen auf ihren Auslöser (Zeitplan, nach Merge auf main) und von Hand. Der Befehl läuft in der Sandbox auf dem Stand von main, ohne Zugangsdaten und ohne Schreibzugriff aufs Repo; Quine speichert nur die gekürzte, geschwärzte Ausgabe. Aus (Standard): nichts läuft.",
+    section: "automations",
+    messages: { bool: "automations.enabled muss true oder false sein" },
+  }),
+  intSetting({
+    key: "automations.timeoutMinutes",
+    scope: "project",
+    min: 1,
+    max: 120,
+    default: 10,
+    label: "Höchstes Zeitlimit je Automatisierung",
+    description: "Obergrenze in Minuten für den Befehl einer Automatisierung; ein höheres Zeitlimit der Automatisierung wird darauf gekürzt. Nach dem Limit gilt der Lauf als nicht ausgeführt.",
+    unit: "minutes",
+    section: "automations",
+    messages: { int: "automations.timeoutMinutes muss eine ganze Zahl sein", min: "automations.timeoutMinutes muss mindestens 1 sein", max: "automations.timeoutMinutes darf höchstens 120 sein" },
   }),
   choiceSetting({
     key: "learning.mode",

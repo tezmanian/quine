@@ -273,6 +273,10 @@
         "title": "Analysis (proposals)",
         "description": "An analyzer plugin reads the repo and proposes tasks with evidence (decision 0043, building block C). Default: off. Clean-room mode only (descriptions, no code snippets). The run only starts by hand; a proposal becomes a task only when a human confirms it."
       },
+      "automations": {
+        "title": "Automations",
+        "description": "Per project, automations check on a trigger (schedule or after a merge to main) by running a project command in the sandbox, without credentials and with a time limit (decision 0047, building block A). Default: off. There is no built-in command; the automations themselves are created per project."
+      },
       "mcp": {
         "title": "MCP access",
         "description": "Access for MCP clients (e.g. a connector in Claude) at /mcp, only with a personal API token (decision 0032). Default: off."
@@ -719,6 +723,14 @@
     "analyzer_provider": {
       "label": "Analyzer plugin",
       "description": "Name of the loaded plugin with the extension point analyzer. Empty (default): none, no analysis run."
+    },
+    "automations_enabled": {
+      "label": "Enable automations",
+      "description": "On: The automations of this project that are enabled themselves run on their trigger (schedule, after a merge to main) and by hand. The command runs in the sandbox on the state of main, without credentials and without write access to the repo; Quine stores only the clipped, redacted output. Off (default): nothing runs."
+    },
+    "automations_timeoutMinutes": {
+      "label": "Maximum time limit per automation",
+      "description": "Upper bound in minutes for the command of an automation; a higher time limit of the automation is cut to this value. After the limit the run counts as not run."
     },
     "mcp_enabled": {
       "label": "Enable MCP access",
