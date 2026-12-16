@@ -1,6 +1,6 @@
 # Entscheidung 0047: Automatisierungen je Projekt (Sicherheits-Audit → Tickets)
 
-Stand: 2026-12-14 · **Entwurf, wartet auf Freigabe durch den Betreiber.** Anlass: Idee des Betreibers vom 14.12. Je Projekt soll es Automatisierungen geben, die auf einen Auslöser hin etwas prüfen und daraus Tickets machen. Erster Anwendungsfall ist ein Sicherheits-Audit, aus dem Tickets für Sicherheitsupdates entstehen. Umgesetzt wird erst nach der Freigabe, in eigenen Tickets. Bis dahin ohne Label `quine`.
+Stand: 2026-12-14 · **freigegeben durch den Betreiber (16.12.2026, 15:52); die offenen Punkte gelten mit den Annahmen dieses Entwurfs.** Anlass: Idee des Betreibers vom 14.12. Je Projekt soll es Automatisierungen geben, die auf einen Auslöser hin etwas prüfen und daraus Tickets machen. Erster Anwendungsfall ist ein Sicherheits-Audit, aus dem Tickets für Sicherheitsupdates entstehen. Umgesetzt wird erst nach der Freigabe, in eigenen Tickets. Bis dahin ohne Label `quine`.
 
 ## Ausgangslage
 
