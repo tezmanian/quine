@@ -3,11 +3,12 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { DockerSandboxProvider, resolveConfig } from "@quine/plugin-sandbox-docker";
 import type { AgentEvent, Workspace } from "@quine/plugin-sdk";
 import { ClaudeCodeAdapter } from "../src/adapter.js";
 import { buildClaudeArgs, mcpConfigJson } from "../src/args.js";
+import { isDockerEnvironmentError } from "./docker-ready.js";
 import { fixturePath, git, task, translate } from "./helpers.js";
 
 /**
@@ -61,6 +62,8 @@ describe.skipIf(!available)("Adapter gegen die echte Docker-Sandbox (Ersatz-clau
   const created: string[] = [];
   const TOKEN = "sk-ant-oat01-E2E-nicht-echt-98765";
   let repo: string;
+  /** `false`, wenn Docker zwar antwortet, aber das Image nicht lieferbar ist: dann werden die Tests übersprungen. */
+  let ready = true;
 
   beforeAll(async () => {
     mkdirSync(stubDir, { recursive: true });
@@ -73,9 +76,23 @@ describe.skipIf(!available)("Adapter gegen die echte Docker-Sandbox (Ersatz-clau
     await git(repo, "add", ".");
     await git(repo, "commit", "--quiet", "-m", "init");
     // Das erste create baut bei Bedarf das Standard-Image (einige Minuten); das gehört nicht in einen Test mit Zeitlimit.
-    const warmup = await provider.create({ repoUrl: repo, branch: "quine/warmup", networkAllow: [] });
-    await provider.destroy(warmup.id);
+    try {
+      const warmup = await provider.create({ repoUrl: repo, branch: "quine/warmup", networkAllow: [] });
+      await provider.destroy(warmup.id);
+    } catch (error) {
+      // Nur Umgebungsprobleme überspringen (Docker, Image, Container-Start; z. B. Docker Hub 401/429); alles andere bleibt rot.
+      if (isDockerEnvironmentError(error)) {
+        ready = false;
+        console.warn(`Docker-e2e-Tests übersprungen: Docker ist nicht bereit (${error.code}): ${error.message.slice(0, 300)}`);
+        return;
+      }
+      throw error;
+    }
   }, 35 * 60_000);
+
+  beforeEach((context) => {
+    if (!ready) context.skip();
+  });
 
   afterEach(async () => {
     for (const id of created.splice(0)) await provider.destroy(id).catch(() => undefined);
