@@ -1,6 +1,6 @@
 import type { AgentAdapter, AgentEvent, AgentTask, Logger, SandboxProvider, ScmProvider, Workspace } from "@quine/plugin-sdk";
 import { describeAgent, describeAgentOptions, effectiveAgentOptions, subagentLimit } from "./agent-options.js";
-import { resetDeletedAgentDefs } from "./agent-defs-reset.js";
+import { resetAgentDefs } from "./agent-defs-reset.js";
 import { DESTROY_RETRY_MS, destroyWithRetry, type SandboxRegistry } from "./janitor.js";
 import { HttpError, isTransient, type RepoPush, type ActiveRuleInfo, type ClaimResponse, type ClaimResult, type CompleteResult, type RunningJobInfo, type ServerApi } from "./api.js";
 import type { WorkerConfig } from "./config.js";
@@ -777,9 +777,9 @@ export class JobRun {
       }
     }
     this.clearTimeoutTimer();
-    // Entscheidung 0049, Baustein A: Hat das Plugin `.claude/agents/` nicht mehr zurückgelegt (Absturz, hartes Kill), keine Löschung committen
-    const reset = run.phase === "build" ? await resetDeletedAgentDefs(ws) : []; // nur Läufe, die committen
-    if (reset.length > 0 && !this.limit) this.sender.push({ type: "message", text: `Subagents: gelöschte Definitionen in .claude/agents/ aus HEAD zurückgesetzt (${reset.length}): ${reset.slice(0, 5).join(", ")}` });
+    // Entscheidung 0049, Baustein A: `.claude/agents/` immer auf den Startstand des Klons zurücksetzen (Plugin nicht mehr gelaufen, Commits des Agenten dort)
+    const reset = run.phase === "build" ? await resetAgentDefs(ws, this.base?.startSha) : []; // nur Läufe, die committen
+    if (reset.length > 0 && !this.limit) this.sender.push({ type: "message", text: `Subagents: Änderungen in .claude/agents/ auf den Stand vor dem Lauf zurückgesetzt (${reset.length}): ${reset.slice(0, 5).join(", ")}` });
     return done;
   }
 

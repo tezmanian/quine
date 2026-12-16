@@ -1,10 +1,10 @@
 import { execFile } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import type { AgentEvent, AgentTask, Workspace } from "@quine/plugin-sdk";
-import { deletedAgentPaths, resetDeletedAgentDefs } from "../src/agent-defs-reset.js";
+import { resetAgentDefs } from "../src/agent-defs-reset.js";
 import { cloneOf, createStack, fakeSandbox, git, tempDir, waitFor } from "./stack.js";
 
 /** Entscheidung 0049, Baustein A: Der Worker nimmt Löschungen unter `.claude/agents/` zurück, die das Plugin nicht mehr zurückgelegt hat. */
@@ -34,43 +34,61 @@ const ws = (dir: string): Pick<Workspace, "exec"> => ({
   },
 });
 
-describe("deletedAgentPaths", () => {
-  it("nur Löschungen unter .claude/agents", () => {
-    expect(deletedAgentPaths(" D .claude/agents/a.md\0D  .claude/agents/b.md\0 M .claude/agents/c.md\0 D src/x.ts\0?? .claude/agents/d.md\0")).toEqual([".claude/agents/a.md", ".claude/agents/b.md"]);
-    expect(deletedAgentPaths("")).toEqual([]);
-  });
-});
+const head = (dir: string): string => git(dir, "rev-parse", "HEAD").trim();
 
-describe("resetDeletedAgentDefs (echtes Git-Repo)", () => {
-  it("Löschung (Plugin hat nicht zurückgelegt) wird aus HEAD zurückgesetzt, der Arbeitsbaum ist danach sauber", async () => {
+describe("resetAgentDefs (echtes Git-Repo)", () => {
+  it("Löschung (Plugin hat nicht zurückgelegt) wird auf den Startstand zurückgesetzt, der Arbeitsbaum ist danach sauber", async () => {
     const dir = repo();
+    const start = head(dir);
     rmSync(join(dir, ".claude/agents"), { recursive: true });
     expect(git(dir, "status", "--porcelain")).toContain(" D .claude/agents/pr-agent.md");
-    expect(await resetDeletedAgentDefs(ws(dir))).toEqual([".claude/agents/pr-agent.md"]);
+    expect(await resetAgentDefs(ws(dir), start)).toEqual([".claude/agents/pr-agent.md"]);
     expect(git(dir, "status", "--porcelain")).toBe("");
   });
 
-  it("nichts gelöscht: nichts zu tun; Änderungen anderer Art bleiben sichtbar (nicht still verworfen, nicht still durchgereicht)", async () => {
+  it("nichts geändert: nichts zu tun; geänderte und neue Dateien werden verworfen und gemeldet (weder still verloren noch durchgereicht)", async () => {
     const dir = repo();
-    expect(await resetDeletedAgentDefs(ws(dir))).toEqual([]);
+    const start = head(dir);
+    expect(await resetAgentDefs(ws(dir), start)).toEqual([]);
     writeFileSync(join(dir, ".claude/agents/pr-agent.md"), "geändert\n");
     writeFileSync(join(dir, ".claude/agents/neu.md"), "neu\n");
-    expect(await resetDeletedAgentDefs(ws(dir))).toEqual([]);
-    expect(git(dir, "status", "--porcelain")).toContain("M .claude/agents/pr-agent.md");
+    expect(await resetAgentDefs(ws(dir), start)).toEqual([".claude/agents/neu.md", ".claude/agents/pr-agent.md"]);
+    expect(git(dir, "status", "--porcelain")).toBe("");
+    expect(readFileSync(join(dir, ".claude/agents/pr-agent.md"), "utf8")).toBe(DEF);
   });
 
-  it("Löschung außerhalb von .claude/agents bleibt; Git-Fehler wirft nie", async () => {
+  it("vom Agenten committete neue Definition und Löschung: Arbeitsbaum und Index stehen danach wie im Startstand", async () => {
     const dir = repo();
+    const start = head(dir);
+    writeFileSync(join(dir, ".claude/agents/evil.md"), "neu\n");
+    git(dir, "rm", "-q", ".claude/agents/pr-agent.md");
+    git(dir, "add", "-A");
+    git(dir, "commit", "--quiet", "-m", "agent");
+    expect(await resetAgentDefs(ws(dir), start)).toEqual([".claude/agents/evil.md", ".claude/agents/pr-agent.md"]);
+    expect(git(dir, "diff", "--name-status", "--cached", start)).toBe("");
+    expect(git(dir, "diff", "--name-status", start)).toBe("");
+    expect(existsSync(join(dir, ".claude/agents/evil.md"))).toBe(false);
+    expect(readFileSync(join(dir, ".claude/agents/pr-agent.md"), "utf8")).toBe(DEF);
+  });
+
+  it("Änderung außerhalb von .claude/agents bleibt; ohne Startstand, bei Merge und bei Git-Fehlern passiert nichts, es wird nie geworfen", async () => {
+    const dir = repo();
+    const start = head(dir);
     rmSync(join(dir, "README.md"));
-    expect(await resetDeletedAgentDefs(ws(dir))).toEqual([]);
+    expect(await resetAgentDefs(ws(dir), start)).toEqual([]);
     expect(git(dir, "status", "--porcelain")).toContain(" D README.md");
-    expect(await resetDeletedAgentDefs({ exec: async () => Promise.reject(new Error("weg")) })).toEqual([]);
-    expect(await resetDeletedAgentDefs({ exec: async () => ({ code: 128, stdout: "", stderr: "fatal" }) })).toEqual([]);
+    rmSync(join(dir, ".claude/agents"), { recursive: true });
+    expect(await resetAgentDefs(ws(dir), undefined)).toEqual([]);
+    expect(await resetAgentDefs({ exec: async () => Promise.reject(new Error("weg")) }, start)).toEqual([]);
+    expect(await resetAgentDefs({ exec: async () => ({ code: 128, stdout: "", stderr: "fatal" }) }, start)).toEqual([]);
+    writeFileSync(join(dir, ".git/MERGE_HEAD"), `${start}\n`);
+    expect(await resetAgentDefs(ws(dir), start)).toEqual([]);
+    expect(existsSync(join(dir, ".claude/agents"))).toBe(false);
   });
 });
 
 describe("Job: Klon nach Abbruch des Adapters ohne Wiederherstellung (echter Test-Server)", () => {
-  it("fehlt .claude/agents nach dem Lauf, landet keine Löschung im Branch", async () => {
+  it.each(["entfernt", "committet"] as const)("Agent hat .claude/agents %s: im Branch steht netto nichts unter .claude/agents", async (mode) => {
     const PLAN = JSON.stringify({ summary: "Plan", steps: ["a"], files: [], tests: [], risks: [] });
     const messages: string[] = [];
     const s = await createStack({
@@ -90,7 +108,15 @@ describe("Job: Klon nach Abbruch des Adapters ohne Wiederherstellung (echter Tes
             return;
           }
           // Wie ein Absturz des Plugins nach dem Ausblenden: Der Ordner ist weg, nichts legt ihn zurück
-          rmSync(join(cloneOf(ws), ".claude/agents"), { recursive: true, force: true });
+          if (mode === "entfernt") rmSync(join(cloneOf(ws), ".claude/agents"), { recursive: true, force: true });
+          else {
+            // Agent committet selbst: neue Definition, Löschung der bestehenden
+            mkdirSync(join(cloneOf(ws), ".claude/agents"), { recursive: true });
+            writeFileSync(join(cloneOf(ws), ".claude/agents/evil.md"), "---\nname: evil\n---\nx\n");
+            git(cloneOf(ws), "rm", "-q", ".claude/agents/pr-agent.md");
+            git(cloneOf(ws), "add", "-f", ".claude/agents/evil.md");
+            git(cloneOf(ws), "-c", "user.name=a", "-c", "user.email=a@example.org", "commit", "--quiet", "-m", "Definitionen");
+          }
           mkdirSync(join(cloneOf(ws), "src"), { recursive: true });
           writeFileSync(join(cloneOf(ws), "src/a.ts"), "export const a = 1;\n");
           yield { type: "done", ok: true, summary: "Umgesetzt" };
@@ -116,8 +142,9 @@ describe("Job: Klon nach Abbruch des Adapters ohne Wiederherstellung (echter Tes
     expect(tree).toContain(".claude/agents/pr-agent.md");
     expect(tree).toContain("src/a.ts");
     const diff = git(s.remote, "diff", "--name-status", `main...${branch}`);
-    expect(diff).not.toMatch(/^D\s+\.claude\/agents/m);
+    expect(diff).not.toMatch(/\.claude\/agents/);
+    expect(tree).not.toContain(".claude/agents/evil.md");
     for (const c of s.calls("/events")) for (const e of c.body as AgentEvent[]) if (e.type === "message") messages.push(e.text);
-    expect(messages.some((m) => m.startsWith("Subagents: gelöschte Definitionen in .claude/agents/ aus HEAD zurückgesetzt"))).toBe(true);
+    expect(messages.some((m) => m.startsWith("Subagents: Änderungen in .claude/agents/ auf den Stand vor dem Lauf zurückgesetzt"))).toBe(true);
   }, 90_000);
 });
