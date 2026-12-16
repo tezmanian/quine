@@ -17,3 +17,11 @@ Stand: 2026-12-13. Betrifft `packages/plugin-sdk/src/index.ts`, das nicht geänd
 ## Folgen
 
 Beides sind optionale Erweiterungen, bestehende Plugins bleiben gültig. Die Änderung an `index.ts` braucht eine Freigabe des Betreibers (harte Regel).
+
+## Ergänzung nach dem zweiten Plugin (chat-slack, Baustein C)
+
+- `listReplies` kann bei Slack den echten Verlauf lesen (`conversations.replies`); bei Telegram nur, was das Polling gesehen hat. Das SDK sollte `listReplies` als optional und „best effort“ beschreiben.
+- Die Bestätigung gehört dem Plugin: Slack bestätigt erst nach erfolgreicher Verarbeitung durch den Server (kein Ack ⇒ Wiederzustellung), Telegram über den Offset. `onMessage`-Handler müssen deshalb bei Fehlern **werfen** und bei Erfolg normal zurückkehren; das sollte im SDK-Vertrag stehen.
+- Slash-Befehle sind eine dritte Eingabeart ohne Nachricht (`ref`). Das Plugin legt einen Anker an; das SDK braucht dafür nichts, aber `ChatInbound.ref` sollte ausdrücklich „Nachricht, an die Antworten gehen“ heißen.
+- Die Ereignis-Kennung kann aus Kanal und Nachricht abgeleitet werden (`msg:<kanal>:<ts>`), damit zwei Ereignisarten derselben Nachricht (`message`, `app_mention`) für die Deduplizierung des Servers eins sind.
+- Slack-Text ist kodiert (`<@U…>`, `<url|text>`, `&lt;`); die Entschärfung liegt im Plugin (`decodeText`), der Server behandelt den Text weiter als Fremdtext.
