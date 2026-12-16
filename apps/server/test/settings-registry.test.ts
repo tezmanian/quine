@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { REGISTRY, SettingsService, intSetting, validateRepoPath, type ProjectSettingEntry, type SettingsView } from "../src/settings.js";
+import { REGISTRY, SettingsService, intSetting, parseChatChannels, validateRepoPath, type ProjectSettingEntry, type SettingsView } from "../src/settings.js";
 import { silentLogger } from "../src/log.js";
 import { setup, tempDir } from "./helpers.js";
 
@@ -814,14 +814,19 @@ describe("chat.* (Entscheidung 0042): Standard aus, nur je Projekt", () => {
       ["chat.events", "viele", "chat.events muss all, needs-you oder off sein"],
       ["chat.channels", "telegram", "Zeile 1: erwartet <dienst>:<kennung>"],
       ["chat.channels", "telegram:-100\nBÖSE:x", "Zeile 2"],
+      ["chat.channels", "matrix:abc", "Zeile 1: erwartet <dienst>:<kennung>"],
+      ["chat.channels", "matrix:!abc:example.org:x y", "Zeile 1"],
+      ["chat.channels", "telegram:!abc:example.org", "Zeile 1"],
+      ["chat.channels", "matrix:!abc:example.org\nmatrix:!:", "Zeile 2"],
       ["chat.channels", Array.from({ length: 51 }, (_, i) => `telegram:${i}`).join("\n"), "Höchstens 50 Kanäle"],
     ] as const) {
       const r = await h.api<{ error: { message: string } }>("PATCH", `/api/projects/${p.id}/settings`, { [key]: bad });
       expect(r.status, `${key}=${String(bad).slice(0, 20)}`).toBe(400);
       expect(r.json.error.message).toContain(text);
     }
-    const ok = await h.api<ProjectSettings>("PATCH", `/api/projects/${p.id}/settings`, { "chat.enabled": true, "chat.channels": "telegram:-1001\n\n  telegram:@kanal  ", "chat.events": "needs-you" });
+    const ok = await h.api<ProjectSettings>("PATCH", `/api/projects/${p.id}/settings`, { "chat.enabled": true, "chat.channels": "telegram:-1001\n\n  telegram:@kanal  \nmatrix:!AbC_d-1:example.org\nmatrix:!opaque:[::1]:8448", "chat.events": "needs-you" });
     expect(ok.status).toBe(200);
+    expect(parseChatChannels(String(ok.json.settings.find((s) => s.key === "chat.channels")?.value))).toEqual(["telegram:-1001", "telegram:@kanal", "matrix:!AbC_d-1:example.org", "matrix:!opaque:[::1]:8448"]);
     expect(ok.json.settings.find((s) => s.key === "chat.enabled")).toMatchObject({ own: true, value: true });
     // globale Werte gibt es nicht
     expect((await h.api("PATCH", "/api/settings", { "chat.enabled": true })).status).toBe(400);
