@@ -209,6 +209,13 @@ export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   "POST /api/projects/:id/analyze": "task.create",
   "POST /api/projects/:id/proposals/:proposalId/confirm": "task.create",
   "POST /api/projects/:id/proposals/:proposalId/dismiss": "task.create",
+  // Automatisierungen (Entscheidung 0047, Baustein A): ansehen viewer; anlegen, ändern, löschen und von Hand auslösen wie die Projekteinstellungen (project.configure)
+  "GET /api/projects/:id/automations": "view",
+  "GET /api/projects/:id/automations/:aid/runs": "view",
+  "POST /api/projects/:id/automations": "project.configure",
+  "PATCH /api/projects/:id/automations/:aid": "project.configure",
+  "DELETE /api/projects/:id/automations/:aid": "project.configure",
+  "POST /api/projects/:id/automations/:aid/run": "project.configure",
   // Projektrollen (Entscheidung 0038, Abschnitt 2): Maintainer vergeben bis maintainer, Admins alles
   "GET /api/projects/:id/members": "members.manage",
   "GET /api/projects/:id/members/history": "members.manage",
@@ -353,6 +360,12 @@ export function resolverOf(key: string): ProjectResolver {
 export const UI_ACTIONS = {
   createTask: ["POST /api/tasks"],
   analyzeProject: ["POST /api/projects/:id/analyze"],
+  configureAutomations: [
+    "POST /api/projects/:id/automations",
+    "PATCH /api/projects/:id/automations/:aid",
+    "DELETE /api/projects/:id/automations/:aid",
+    "POST /api/projects/:id/automations/:aid/run",
+  ],
   decideProposal: ["POST /api/projects/:id/proposals/:proposalId/confirm", "POST /api/projects/:id/proposals/:proposalId/dismiss"],
   // Das Folge-Ticket für offene Review-Befunde anzulegen oder zu verwerfen verlangt dasselbe Recht wie ein Plan (`plan.approve`)
   decidePlan: [

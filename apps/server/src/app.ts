@@ -30,6 +30,7 @@ import { type RunView } from "./views.js";
 import { sameSha } from "./build-info.js";
 import { mountAgents } from "./agents-api.js";
 import { mountAnalyzer } from "./analyzer-api.js";
+import { mountAutomations } from "./automations-api.js";
 import { mountEvidence, mountEvidenceWorker } from "./evidence-api.js";
 import { mountAgentSecrets, mountAgentSecretsWorker } from "./agent-secrets-api.js";
 import { checkTransport } from "./agent-secrets.js";
@@ -759,6 +760,7 @@ function mountApi(app: Hono, quine: Quine, actorOf: (c: Context) => Actor, annot
   mountAgents(api, quine, actorOf);
   mountEvidence(api, quine, actorOf, { readBody, annotate });
   mountAnalyzer(api, quine, actorOf, { annotate });
+  mountAutomations(api, quine, actorOf, { readBody, annotate });
   mountMcp(api, quine, actorOf);
   mountAgentSecrets(api, quine, actorOf, { annotate });
   // Weitere Repos des Projekts (Entscheidung 0039, Baustein A); nur Admin, die Web-UI folgt mit Baustein C

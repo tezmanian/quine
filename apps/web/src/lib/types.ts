@@ -658,6 +658,7 @@ export interface MemberHistoryEntry {
 /** Aktionen der Oberfläche; die Namen kommen vom Server (`UI_ACTIONS` in `apps/server/src/roles.ts`). */
 export type UiActionName =
   | "analyzeProject"
+  | "configureAutomations"
   | "createTask"
   | "decidePlan"
   | "decideProposal"

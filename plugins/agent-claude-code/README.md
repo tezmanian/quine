@@ -133,9 +133,9 @@ Zeitlimit (Exitcode 124, „Zeitlimit erreicht“) oder Absturz der CLI (Exitcod
 ignoriert beim Speichern eines Agenten Felder, die das Plugin nicht unterstützt, mit Hinweis (`ignored` in der Antwort). Das SDK ändert sich dadurch nicht.
 Skills stellt das Plugin weiter nur aus `.claude/skills` bereit; weitere Ordner aus `skills.paths` meldet der Worker im Live-Log und übergibt sie nicht.
 
-## Subagents (Entscheidung 0036 E): bewusst aus
+## Subagents (Entscheidung 0036 E, 0049 A): bewusst aus
 
-`Task` bleibt gesperrt, `capabilities.subagents` ist `false`. Grund: Mit `--setting-sources project` lädt die CLI 2.1.330 Definitionen aus `.claude/agents/` des **Arbeitsbaums** (PR-Branch); `--disallowedTools`, `--settings` und `--agents` blenden sie nicht aus (`VERIFIED.md`). Solche Definitionen dürfen nie wirken (Rechte, Prompt-Injektion). Der Server liefert deshalb `subagents: "off"`; bekommt das Plugin `AgentTask.subagents` trotzdem (lokale Erweiterung des Workers), ignoriert es das Feld und schreibt einen Hinweis ins Live-Log. Offene Punkte: `inbox/2026-12-11-subagents-offen.md`.
+`Task` bleibt gesperrt, `capabilities.subagents` ist `false`. Grund: Mit `--setting-sources project` lädt die CLI 2.1.330 Definitionen aus `.claude/agents/` des **Arbeitsbaums** (PR-Branch); `--disallowedTools`, `--settings` und `--agents` blenden sie nicht aus (`VERIFIED.md`). Solche Definitionen dürfen nie wirken (Rechte, Prompt-Injektion). Der Server liefert deshalb `subagents: "off"`; bekommt das Plugin `AgentTask.subagents` trotzdem (lokale Erweiterung des Workers), ignoriert es das Feld und schreibt einen Hinweis ins Live-Log. **Baustein A (Entscheidung 0049):** Das Plugin blendet `.claude/agents/` des Arbeitsbaums vor dem Lauf aus (`src/agent-defs.ts`: Verschieben in das Konfigurationsverzeichnis, bei Fehler startet der Lauf nicht) und legt es danach zurück, auch bei Abbruch, Zeitlimit und Fehler; Änderungen des Agenten dort werden verworfen und im Live-Log gemeldet. Der Worker setzt zusätzlich `.claude/agents/` vor Commit und Push auf den Startstand des Klons zurück (auch bei vom Agenten dort committeten Änderungen). Die Funktion bleibt aus, bis die Bausteine A–C gemergt und belegt sind. Offene Punkte: `inbox/2026-12-11-subagents-offen.md`.
 
 ## Limits
 
@@ -151,5 +151,5 @@ Ein Verbraucher, der die Schleife früher verlässt, beendet den Prozess ebenfal
 
 ## Prüfen
 
-- `pnpm --filter @quine/plugin-agent-claude-code test`: Übersetzung (echte und nachgebaute Streams), Aufruf, Adapter mit gefälschter Sandbox. Mit laufendem Docker zusätzlich `test/e2e-docker.test.ts`: der Adapter gegen die echte Sandbox mit einem Ersatz-`claude` (Skript).
+- `pnpm --filter @quine/plugin-agent-claude-code test`: Übersetzung (echte und nachgebaute Streams), Aufruf, Adapter mit gefälschter Sandbox. Mit laufendem Docker zusätzlich `test/e2e-docker.test.ts`: der Adapter gegen die echte Sandbox mit einem Ersatz-`claude` (Skript). Ist Docker oder das Image nicht lieferbar (z. B. Docker Hub 401/429; Fehlercodes `docker_unavailable`, `image_failed`, `create_failed` beim Warmup), wird dieser Test mit Warnung übersprungen (`test/docker-ready.ts`), andere Fehler bleiben rot.
 - **Echter Lauf** durch den Betreiber: `pnpm -r build && pnpm --filter @quine/plugin-agent-claude-code try-run` (siehe `scripts/try-run.ts` und `VERIFIED.md`).

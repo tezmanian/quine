@@ -281,6 +281,10 @@
         "title": "Analyse (Vorschläge)",
         "description": "Ein Analyzer-Plugin liest das Repo und schlägt Aufgaben mit Nachweisen vor (Entscheidung 0043, Baustein C). Standard: aus. Nur Modus clean-room (Beschreibungen, keine Code-Ausschnitte). Der Lauf startet nur von Hand; aus einem Vorschlag wird erst durch Bestätigen eines Menschen eine Aufgabe."
       },
+      "automations": {
+        "title": "Automatisierungen",
+        "description": "Je Projekt prüfen Automatisierungen auf einen Auslöser hin (Zeitplan oder nach Merge auf main) mit einem Befehl des Projekts in der Sandbox, ohne Zugangsdaten und mit Zeitlimit (Entscheidung 0047, Baustein A). Standard: aus. Es gibt keinen eingebauten Befehl; die Automatisierungen selbst werden je Projekt angelegt."
+      },
       "mcp": {
         "title": "MCP-Zugang",
         "description": "Zugang für MCP-Clients (z. B. ein Connector in Claude) unter /mcp, nur mit persönlichem API-Token (Entscheidung 0032). Standard: aus."
@@ -728,6 +732,14 @@
     "analyzer_provider": {
       "label": "Analyzer-Plugin",
       "description": "Name des geladenen Plugins mit dem Erweiterungspunkt analyzer. Leer (Standard): keins, kein Analyse-Lauf."
+    },
+    "automations_enabled": {
+      "label": "Automatisierungen einschalten",
+      "description": "An: Die Automatisierungen dieses Projekts, die selbst eingeschaltet sind, laufen auf ihren Auslöser (Zeitplan, nach Merge auf main) und von Hand. Der Befehl läuft in der Sandbox auf dem Stand von main, ohne Zugangsdaten und ohne Schreibzugriff aufs Repo; Quine speichert nur die gekürzte, geschwärzte Ausgabe. Aus (Standard): nichts läuft."
+    },
+    "automations_timeoutMinutes": {
+      "label": "Höchstes Zeitlimit je Automatisierung",
+      "description": "Obergrenze in Minuten für den Befehl einer Automatisierung; ein höheres Zeitlimit der Automatisierung wird darauf gekürzt. Nach dem Limit gilt der Lauf als nicht ausgeführt."
     },
     "mcp_enabled": {
       "label": "MCP-Zugang einschalten",
