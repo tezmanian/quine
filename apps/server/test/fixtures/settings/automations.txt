@@ -1,2 +1,9 @@
+automations.audit.createTickets
+automations.audit.grouping
+automations.audit.labels
+automations.audit.maxNewTickets
+automations.audit.milestone
+automations.audit.minSeverity
+automations.audit.quineLabel
 automations.enabled
 automations.timeoutMinutes

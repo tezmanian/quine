@@ -23,7 +23,7 @@ async function prepare(h: Harness, body: Record<string, unknown>, enabledSetting
   return { projectId: p.id, id: r.json.id };
 }
 const claim = (h: Harness): Promise<Claimed | undefined> => h.claim({ kinds: ["automation"] }) as Promise<Claimed | undefined>;
-const raw = (over: Record<string, unknown> = {}) => ({ output: "ok", exitCode: 0, durationMs: 10, hints: [], truncated: false, ...over });
+const raw = (over: Record<string, unknown> = {}) => ({ output: "{\"advisories\":{}}", exitCode: 0, durationMs: 10, hints: [], truncated: false, ...over });
 const finish = (h: Harness, c: Claimed, result: Record<string, unknown> = raw()) => h.worker(`/jobs/${c.job.id}/complete`, { lockToken: c.job.lockToken, result: { summary: "fertig", automation: result } });
 /** Folgen nach dem Commit laufen asynchron (Datei des Servers): kurz abfragen statt fest schlafen */
 async function until<T>(fn: () => Promise<T | undefined>, tries = 400): Promise<T> {
