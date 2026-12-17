@@ -3,7 +3,7 @@ import { AgentCredentials, returnRefreshed, type AgentCredentialsView, type Retu
 import { describeAgent, describeAgentOptions, effectiveAgentOptions, subagentLimit } from "./agent-options.js";
 import { resetAgentDefs } from "./agent-defs-reset.js";
 import { DESTROY_RETRY_MS, destroyWithRetry, type SandboxRegistry } from "./janitor.js";
-import { HttpError, isTransient, type RepoPush, type ActiveRuleInfo, type ClaimResponse, type ClaimResult, type CompleteResult, type RunningJobInfo, type ServerApi } from "./api.js";
+import { HttpError, isTransient, type RepoPush, type ActiveRuleInfo, type ClaimResponse, type ClaimResult, type CompleteResult, type RunningJobInfo, type ReviewFollowUp, type ServerApi } from "./api.js";
 import type { WorkerConfig } from "./config.js";
 import { MAX_CHANGED_FILES, SAFE_GIT, changedFiles, parsePorcelainZ } from "./git-status.js";
 import { createPatch, type GitBufferRunner } from "./patch.js";
@@ -30,6 +30,7 @@ import { ANALYSIS_FILE, ANSWERS_FILE, LEARNINGS_RESULT_FILE, MAX_ANALYSIS_BYTES,
 import { finishMerge, startMerge, type MergeEnv, type MergeStart } from "./merge.js";
 import { mergeCiHolds, type CiHold } from "./ci-files.js";
 import { MAX_PLAN_CHECK_BYTES, PLAN_CHECK_FILE, gapTextDe, normalizePlanPath, parsePlanCheck, planCheckItems, type PlanCheckItem, type PlanCheckReport } from "./plan-check.js";
+import { parseChangedLines, type ChangedLines } from "./changed-lines.js";
 import { PushError, PushRejectedError, SAFE_GIT_ARGS, assertCloneConfig, baseGitEnv, commitAndPush, runGit, scrubSecrets, type GitRunner } from "./push.js";
 import { runAutomationCommand, type AutomationRaw } from "./automation.js";
 import { ANALYZER_SERVER_ID, allowlistWithSkipped, analyzerAgentServer, describeServers, describeSkipped, isNonPublicHost, secretsOfServers, toAgentServers, type ResolvedMcpServer } from "./mcp-run.js";
@@ -724,7 +725,7 @@ export class JobRun {
   }
 
   /** `claim.review` mit der Vorschau für den Prompt (ohne Vorschau unverändert) */
-  private reviewForPrompt(): { base: string; headSha: string; ci?: { runs: { name: string; status: string; conclusion?: string }[] } | undefined; preview?: ReviewPreviewInfo; planCheck?: ReviewPlanCheckInfo | undefined } | undefined {
+  private reviewForPrompt(): { base: string; headSha: string; ci?: { runs: { name: string; status: string; conclusion?: string }[] } | undefined; preview?: ReviewPreviewInfo; planCheck?: ReviewPlanCheckInfo | undefined; followUp?: ReviewFollowUp | undefined } | undefined {
     const review = this.result.claim.review;
     if (!review) return undefined;
     const { preview: _drop, ...rest } = review;
@@ -2183,7 +2184,8 @@ export class JobRun {
       return { summary: done.summary, planReview };
     }
     if (run.phase === "review") {
-      const review = await this.readReview(ws);
+      const changedLines = await this.readChangedLines(ws);
+      const review = { ...(await this.readReview(ws)), ...(changedLines === undefined ? {} : { changedLines }) };
       await this.discardChanges(ws);
       this.sender.push({ type: "message", text: review.notice !== undefined ? `Review ohne Befunde: ${review.notice}` : `Review fertig: ${review.findings?.length ?? 0} Befund(e)` });
       return { summary: done.summary, review };
@@ -2459,6 +2461,24 @@ export class JobRun {
       return reviewReport({ ...parsed.data, ...(checked === undefined ? {} : { checked }) });
     }
     return reviewReport(parsed.data);
+  }
+
+  /**
+   * Folgerunde (`claim.review.followUp`): die vom Fix geänderten Zeilen seit dem zuletzt geprüften Commit (`git diff -U0 <sinceSha>..HEAD`,
+   * mit `ws.exec` in der Sandbox gelesen). Scheitert git (Commit unbekannt, z. B. nach einem Force-Push) oder ist die Ausgabe zu groß,
+   * bleibt die Angabe weg: Der Server stuft dann nichts herab. In der ersten Runde und bei PR-Gruppen gibt es nichts zu lesen.
+   */
+  private async readChangedLines(ws: Workspace): Promise<ChangedLines | undefined> {
+    const followUp = this.result.claim.review?.followUp;
+    if (followUp?.round !== "follow-up" || (this.result.claim.review?.members ?? []).length > 0 || !/^[0-9a-f]{7,64}$/i.test(followUp.sinceSha)) return undefined;
+    try {
+      const diff = await ws.exec(["git", ...SAFE_GIT_ARGS, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", `${followUp.sinceSha}..HEAD`], { timeoutMs: 60_000 });
+      if (diff.code !== 0 || diff.stdout.length > 5_000_000) return undefined;
+      return parseChangedLines(diff.stdout);
+    } catch (error) {
+      this.deps.log.warn("Review: geänderte Zeilen seit dem zuletzt geprüften Commit nicht lesbar", { runId: this.runId, message: this.scrub(firstLine(describeError(error))) });
+      return undefined;
+    }
   }
 
   /** Hängt die Kurzfassung des Testlaufs an einen Hinweis (ungültige oder fehlende review.json), der Hinweis wird dafür gekürzt */
