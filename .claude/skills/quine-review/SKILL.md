@@ -49,11 +49,14 @@ Name the pass in each finding (`standards` or `spec`). In your summary, say whic
    plus the error path the ticket or plan names. State the case in the note.
 5. **Assumptions and open points** of the plan are either resolved or listed in `inbox/` and in the PR text;
    behavior that is not verified stays off.
+6. **Claims match the diff:** whatever the PR text, the commit messages or new `inbox/` notes say was done
+   (a test switched to fake timers, a case covered, a limit added) is actually in the diff. A claim without the
+   code behind it is an important finding.
 
 ## Severity
 
 - **important:** wrong behavior, a missing test for planned behavior, a broken completeness test, a guideline
-  of the approval not met, a plan step missing, a security or data-loss risk, docs that contradict the code.
+  of the approval not met, a plan step missing, a claim in the PR text that the diff does not back, a security or data-loss risk, docs that contradict the code.
 - **minor:** style, naming, comments, a missing extra case that the plan did not ask for.
 
 ## Rounds
