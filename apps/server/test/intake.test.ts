@@ -643,20 +643,39 @@ describe("Ticket-Annahme: Fehler und Sonderfälle", () => {
   it("start() fragt alle QUINE_INTAKE_POLL_MS ab, stop() hört auf; 0 startet keinen Timer", async () => {
     const h = await setup({ config: { intakePollMs: 25 } });
     await trackerProject(h);
-    h.quine.intake.start();
-    await sleep(120);
-    await h.quine.intake.stop();
-    const count = listCalls(h).length;
-    expect(count).toBeGreaterThanOrEqual(2);
-    await sleep(80);
-    expect(listCalls(h)).toHaveLength(count);
-
     const off = await setup({ config: { intakePollMs: 0 } });
     await trackerProject(off);
-    off.quine.intake.start();
-    await sleep(80);
-    expect(listCalls(off)).toEqual([]);
-    expect(off.quine.config.intakePollMs).toBe(0);
+    // Nur die Intervall-Timer werden gefälscht; Datenbank und I/O bleiben echt.
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const nextTick = async (): Promise<void> => {
+        const before = listCalls(h).length;
+        vi.advanceTimersByTime(25);
+        for (let i = 0; i < 2000 && listCalls(h).length === before; i++) await new Promise<void>((r) => setImmediate(r));
+        expect(listCalls(h).length).toBeGreaterThan(before);
+        await h.quine.intake.idle();
+        // Läuft die Abfrage noch, würde der nächste Tick an ihr hängen; also ausklingen lassen.
+        for (let i = 0; i < 200; i++) await new Promise<void>((r) => setImmediate(r));
+      };
+      h.quine.intake.start();
+      await nextTick();
+      await nextTick();
+      await h.quine.intake.stop();
+      const count = listCalls(h).length;
+      expect(count).toBeGreaterThanOrEqual(2);
+      vi.advanceTimersByTime(80);
+      await h.quine.intake.idle();
+      expect(listCalls(h)).toHaveLength(count);
+
+      off.quine.intake.start();
+      expect(vi.getTimerCount()).toBe(0);
+      vi.advanceTimersByTime(80);
+      await off.quine.intake.idle();
+      expect(listCalls(off)).toEqual([]);
+      expect(off.quine.config.intakePollMs).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
