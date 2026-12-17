@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FINDING_REPRO_SUMMARY, buildPrompt, checksFixPrompt, conflictPrompt, feedbackPrompt, findingRepro, fixPrompt, planPrompt, reviewAgentFixPrompt, reviewPrompt } from "../src/prompts.js";
+import { FINDING_REPRO_SUMMARY, FIX_COMMIT_MARK, buildPrompt, checksFixPrompt, conflictPrompt, feedbackPrompt, findingRepro, fixPrompt, planPrompt, reviewAgentFixPrompt, reviewPrompt } from "../src/prompts.js";
 
 const SHA = "a".repeat(40);
 const task = { title: "T", body: "B" };
@@ -66,5 +66,21 @@ describe("Baustein „Befund erst per Test nachstellen“", () => {
     expect(t).toContain("git log origin/main..HEAD");
     expect(t).toContain("really cover the earlier finding");
     expect(t).toContain('is an "important" finding');
+  });
+});
+
+describe("Kennzeichen der Fix-Commits", () => {
+  it("findingRepro und reviewPrompt nutzen dieselbe Konstante", () => {
+    expect(findingRepro("x").join("\n")).toContain(`\`${FIX_COMMIT_MARK}\``);
+    const t = reviewPrompt(task, [], { base: "main", headSha: SHA }, undefined, "n");
+    expect(t).toContain(`message starts with \`${FIX_COMMIT_MARK}\``);
+    expect(t).toContain("Commits without this marker");
+    expect(t).toContain("never a missing-evidence finding");
+    expect(t).not.toContain("after the first implementation commit");
+  });
+
+  it("steht nicht in Build- und Plan-Prompts", () => {
+    expect(buildPrompt(task, [], false, undefined, "2026-01-01")).not.toContain(FIX_COMMIT_MARK);
+    expect(planPrompt(task, [], "none")).not.toContain(FIX_COMMIT_MARK);
   });
 });
