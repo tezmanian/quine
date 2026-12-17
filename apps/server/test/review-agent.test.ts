@@ -1248,6 +1248,22 @@ describe("Review-Agent: review.waitForCi (reviewCommit, noteCi)", () => {
     expect(await fresh.reviewCommit(task)).toBe(COMMIT("a"));
   });
 
+  it("Neustart: unbekannter CI-Stand wartet die Schonfrist neu ab Prozessstart, nicht ab der Vormerkung", async () => {
+    const { agent, clock } = make({ mode: "done" });
+    await agent.notePush("t1", COMMIT("a"));
+    clock.ms = T0 + min(10); // lange nach der Vormerkung: Neustart
+    const fresh = new ReviewAgent((agent as unknown as { deps: ConstructorParameters<typeof ReviewAgent>[0] }).deps);
+    expect(await fresh.reviewCommit(task)).toBeUndefined();
+    fresh.noteCi("t1", COMMIT("a"), undefined, "running");
+    clock.ms = T0 + min(11);
+    expect(await fresh.reviewCommit(task)).toBeUndefined();
+    const other = new ReviewAgent((agent as unknown as { deps: ConstructorParameters<typeof ReviewAgent>[0] }).deps);
+    clock.ms = T0 + min(12) + 1;
+    expect(await other.reviewCommit(task)).toBeUndefined();
+    clock.ms = T0 + min(14) + 1;
+    expect(await other.reviewCommit(task)).toBe(COMMIT("a"));
+  });
+
   it("noteForeignHead merkt pendingAt wie notePush", async () => {
     const { agent } = make({ mode: "done" });
     expect(await agent.noteForeignHead("t1", COMMIT("a"))).toBe(true);

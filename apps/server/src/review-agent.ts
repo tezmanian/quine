@@ -285,9 +285,12 @@ export class ReviewAgent {
   /** Schreibvorgänge nacheinander */
   private chain: Promise<unknown> = Promise.resolve();
   private readonly file: string;
+  /** Start dieses Prozesses: ohne gemeldeten CI-Stand (nach einem Neustart) beginnt die Schonfrist frühestens hier */
+  private readonly startedAt: number;
 
   constructor(private readonly deps: ReviewAgentDeps) {
     this.file = join(deps.dataDir, "review-agent.json");
+    this.startedAt = deps.now().getTime();
   }
 
   /** `TaskService` entsteht nach diesem Dienst und wird nachgereicht. */
@@ -540,7 +543,9 @@ export class ReviewAgent {
     for (const h of heads) {
       const seen = this.ciOf(task.id, h.headSha, members === undefined ? undefined : h.repoId);
       if (seen === undefined || seen.state === "none") {
-        if (now - since < NO_CHECKS_GRACE_MS) blocked = true; // danach: keine Checks, kein Warten
+        // Unbekannter Stand (z. B. nach einem Neustart): Schonfrist ab Prozessstart; danach: keine Checks, kein Warten
+        const from = seen === undefined ? Math.max(since, this.startedAt) : since;
+        if (now - from < NO_CHECKS_GRACE_MS) blocked = true;
       } else if (seen.state === "running") {
         blocked = true;
       } else if (mode === "green" && seen.red.length > 0 && ((await this.ci?.repairExpected?.(task, h.headSha, h.repoId)) ?? false)) {

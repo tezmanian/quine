@@ -21,11 +21,11 @@ Ein vorgemerkter Commit ist gesperrt, bis eine der Bedingungen gilt:
 
 ## Gruppen-PR
 
-Bei einer PR-Gruppe gilt die Sperre für alle Mitglieder: Das Review startet erst, wenn die Köpfe aller Repos fertig (`done`) bzw. nicht rot (`green`) sind. Ein Mitglied ohne Checks wartet nach der Schonfrist nicht, ein rotes Mitglied sperrt bei `green`. Die Obergrenze gilt für die ganze Gruppe. Offener Punkt: Die CI-Reparatur läuft derzeit nur für den Haupt-PR (siehe `inbox/2026-12-13-pr-gruppe-offen.md`); für ein Mitglied ohne gemeldeten Stand zählt „keine Checks“.
+Bei einer PR-Gruppe gilt die Sperre für alle Mitglieder: Das Review startet erst, wenn die Köpfe aller Repos fertig (`done`) bzw. nicht rot (`green`) sind. Ein Mitglied ohne Checks wartet nach der Schonfrist nicht, ein rotes Mitglied sperrt bei `green`. Die Obergrenze gilt für die ganze Gruppe. Die CI-Reparatur wertet und repariert jedes offene Mitglied mit Repo; ein rotes Mitglied sperrt bei `green` also nur, bis seine Reparatur einen neuen Kopf pusht oder keine Reparatur mehr geplant ist. Für ein Mitglied ohne gemeldeten Stand gilt die Schonfrist ab dem späteren von Vormerkung und Prozessstart, danach „keine Checks“.
 
 ## Neustart
 
-Der CI-Stand je Kopf liegt nur im Speicher. Nach einem Neustart des Servers gilt bis zur nächsten Abfrage „keine Checks“; ein Review wartet dann höchstens bis zur Schonfrist bzw. zur Obergrenze, gerechnet ab der Vormerkung.
+Der CI-Stand je Kopf liegt nur im Speicher. Nach einem Neustart des Servers ist der Stand unbekannt; die Schonfrist von 2 Minuten beginnt dann neu ab Prozessstart (nicht ab der Vormerkung), damit die nächste Abfrage den Stand melden kann. Die Obergrenze rechnet weiter ab der Vormerkung.
 
 ## Messung
 
