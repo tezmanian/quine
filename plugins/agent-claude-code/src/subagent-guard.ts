@@ -71,7 +71,7 @@ function main(raw) {
       return true;
     });
     if (!allowed) return violation("Subagents: limit of " + max + " concurrent subagents reached, call denied");
-    respond("allow", "Subagents: within the limit of " + max);
+    // Within the limit: no output. An explicit "allow" would bypass the CLI permission check (--allowedTools).
   } catch (e) {
     violation("Subagents: counter not usable, call denied (" + String(e && e.message).slice(0, 80) + ")");
   }
@@ -135,6 +135,8 @@ export async function readGuardViolations(ws: Workspace, guard: SubagentGuard): 
  */
 export class SubagentStreamMonitor {
   private readonly active = new Set<string>();
+  /** Aufrufe über der Grenze oder verschachtelt: der Hook muss sie ablehnen (`tool_result` mit `is_error`); sonst Verstoß */
+  private readonly suspects = new Set<string>();
   private anonymous = 0;
   constructor(private readonly max: number) {}
 
@@ -150,15 +152,21 @@ export class SubagentStreamMonitor {
     const m = msg as { type?: unknown; parent_tool_use_id?: unknown; message?: { content?: unknown } };
     const content = m.message?.content;
     if (!Array.isArray(content)) return undefined;
-    const nested = typeof m.parent_tool_use_id === "string" && m.parent_tool_use_id !== "";
+    const parent = typeof m.parent_tool_use_id === "string" && m.parent_tool_use_id !== "" ? m.parent_tool_use_id : undefined;
+    // Ein Subagent, dessen Start hätte abgelehnt werden müssen, arbeitet tatsächlich: Umgehung des Hooks
+    if (parent !== undefined && this.suspects.has(parent)) return "Subagent über der Obergrenze oder verschachtelt läuft trotz Ablehnung (Hook umgangen)";
     for (const block of content as Array<Record<string, unknown>>) {
       if (block === null || typeof block !== "object") continue;
       if (m.type === "assistant" && block.type === "tool_use" && typeof block.name === "string" && SUBAGENT_TOOLS.includes(block.name)) {
-        if (nested) return "Subagent hat einen weiteren Subagent gestartet (Tiefe 1 überschritten)";
-        this.active.add(typeof block.id === "string" ? block.id : `#${(this.anonymous += 1)}`);
-        if (this.active.size > this.max) return `${this.active.size} gleichzeitige Subagents, erlaubt sind ${this.max}`;
+        const id = typeof block.id === "string" ? block.id : `#${(this.anonymous += 1)}`;
+        if (parent !== undefined || this.active.size >= this.max) this.suspects.add(id);
+        else this.active.add(id);
       } else if (m.type === "user" && block.type === "tool_result" && typeof block.tool_use_id === "string") {
-        this.active.delete(block.tool_use_id);
+        if (this.suspects.delete(block.tool_use_id)) {
+          if (block.is_error !== true) return "Subagent-Aufruf über der Obergrenze oder verschachtelt wurde nicht abgelehnt (Hook umgangen)";
+        } else {
+          this.active.delete(block.tool_use_id);
+        }
       }
     }
     return undefined;

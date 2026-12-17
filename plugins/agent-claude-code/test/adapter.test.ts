@@ -631,6 +631,7 @@ describe("run: Definitionen des Arbeitsbaums (Entscheidung 0049, Baustein A)", (
 
 describe("run: Obergrenze der Subagents (Entscheidung 0049, Baustein B)", () => {
   const use = (id: string) => JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id, name: "Agent", input: {} }] } });
+  const res = (id: string, isError: boolean) => JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, is_error: isError, content: "x" }] } });
   const withSubagents = (max: number) => ({ ...task(), subagents: { max } }) as ReturnType<typeof task>;
   const enabled = (over: { timeoutMs?: number } = {}) => new ClaudeCodeAdapter({ secrets: async () => TOKEN, subagentsEnabled: true, ...over });
 
@@ -668,13 +669,23 @@ describe("run: Obergrenze der Subagents (Entscheidung 0049, Baustein B)", () => 
   it("Verstoß im Stream (mehr als max gleichzeitige Aufrufe): Prozess wird beendet, done ok=false, genau ein done", async () => {
     const ws = new FakeWorkspace();
     ws.spawnHandler = (proc) => {
-      if (proc.cmd[0] === "claude") proc.push(use("a"), use("b"), use("c"));
+      if (proc.cmd[0] === "claude") proc.push(use("a"), use("b"), use("c"), res("c", false));
     };
     const events = await collect(enabled().run(withSubagents(2), ws));
     expect(ws.claude!.killed).toBeGreaterThanOrEqual(1);
     const dones = events.filter((e) => e.type === "done");
     expect(dones).toHaveLength(1);
     expect(dones[0]).toMatchObject({ ok: false, summary: expect.stringContaining("Subagents: Grenze verletzt") });
+  });
+
+  it("vom Hook abgelehnter (max+1). Aufruf bricht den Lauf nicht ab", async () => {
+    const ws = new FakeWorkspace();
+    ws.spawnHandler = (proc) => {
+      if (proc.cmd[0] === "claude") proc.push(use("a"), use("b"), use("c"), res("c", true)).end(0);
+    };
+    const events = await collect(enabled().run(withSubagents(2), ws));
+    expect(ws.claude!.killed).toBe(0);
+    expect(JSON.stringify(events)).not.toContain("Grenze verletzt");
   });
 
   it("Ablehnungen des Hooks stehen im Live-Log, Token werden geschwärzt", async () => {

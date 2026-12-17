@@ -33,8 +33,8 @@ const violations = () => readFileSync(join(dir, "violations.log"), "utf8").split
 
 describe("Hook-Skript: Zähler", () => {
   it("die ersten max Aufrufe sind erlaubt, der nächste wird abgelehnt und steht in der Verstoßdatei", async () => {
-    expect(await hook(pre())).toBe("allow");
-    expect(await hook(pre())).toBe("allow");
+    expect(await hook(pre())).toBeUndefined();
+    expect(await hook(pre())).toBeUndefined();
     expect(await hook(pre())).toBe("deny");
     expect(active()).toBe(2);
     expect(violations()).toHaveLength(1);
@@ -46,7 +46,7 @@ describe("Hook-Skript: Zähler", () => {
     await hook(pre());
     expect(await hook(post())).toBeUndefined();
     expect(active()).toBe(1);
-    expect(await hook(pre())).toBe("allow");
+    expect(await hook(pre())).toBeUndefined();
     await hook(post({ hook_event_name: "PostToolUseFailure" }));
     await hook(post());
     await hook(post());
@@ -54,8 +54,8 @@ describe("Hook-Skript: Zähler", () => {
   });
 
   it("Task und Agent werden gleich gezählt", async () => {
-    expect(await hook(pre({ tool_name: "Task" }))).toBe("allow");
-    expect(await hook(pre({ tool_name: "Agent" }))).toBe("allow");
+    expect(await hook(pre({ tool_name: "Task" }))).toBeUndefined();
+    expect(await hook(pre({ tool_name: "Agent" }))).toBeUndefined();
     expect(await hook(pre({ tool_name: "Task" }))).toBe("deny");
   });
 
@@ -89,7 +89,7 @@ describe("Hook-Skript: Zähler", () => {
 
   it("parallele Aufrufe verlieren nichts (Sperre): genau max erlaubt", async () => {
     const results = await Promise.all(Array.from({ length: 8 }, () => hook(pre(), 3)));
-    expect(results.filter((r) => r === "allow")).toHaveLength(3);
+    expect(results.filter((r) => r === undefined)).toHaveLength(3);
     expect(results.filter((r) => r === "deny")).toHaveLength(5);
     expect(active()).toBe(3);
   });
@@ -147,17 +147,45 @@ describe("SubagentStreamMonitor", () => {
     expect(m.feed(use("c"))).toBeUndefined();
   });
 
-  it("Verstoß bei mehr als max gleichzeitigen Aufrufen", () => {
+  const denied = (id: string) => JSON.stringify({ type: "user", parent_tool_use_id: null, message: { content: [{ type: "tool_result", tool_use_id: id, is_error: true, content: "denied" }] } });
+
+  it("vom Hook abgelehnter (max+1). Aufruf ist kein Verstoß", () => {
     const m = new SubagentStreamMonitor(2);
     m.feed(use("a"));
     m.feed(use("b"));
-    expect(m.feed(use("c"))).toMatch(/3 gleichzeitige Subagents, erlaubt sind 2/);
+    expect(m.feed(use("c"))).toBeUndefined();
+    expect(m.feed(denied("c"))).toBeUndefined();
+    expect(m.feed(result("a"))).toBeUndefined();
+    expect(m.feed(use("d"))).toBeUndefined();
   });
 
-  it("Verstoß bei Verschachtelung (parent_tool_use_id gesetzt)", () => {
+  it("vom Hook abgelehnter verschachtelter Aufruf ist kein Verstoß", () => {
     const m = new SubagentStreamMonitor(3);
     m.feed(use("a"));
-    expect(m.feed(use("n", "Agent", "a"))).toMatch(/Tiefe 1/);
+    expect(m.feed(use("n", "Agent", "a"))).toBeUndefined();
+    expect(m.feed(denied("n"))).toBeUndefined();
+  });
+
+  it("Verstoß, wenn der (max+1). Aufruf nicht abgelehnt wird (Ergebnis ohne Fehler)", () => {
+    const m = new SubagentStreamMonitor(2);
+    m.feed(use("a"));
+    m.feed(use("b"));
+    m.feed(use("c"));
+    expect(m.feed(result("c"))).toMatch(/nicht abgelehnt/);
+  });
+
+  it("Verstoß, wenn der überzählige Subagent arbeitet (parent_tool_use_id auf ihn)", () => {
+    const m = new SubagentStreamMonitor(1);
+    m.feed(use("a"));
+    m.feed(use("c"));
+    expect(m.feed(use("x", "Bash", "c"))).toMatch(/Hook umgangen/);
+  });
+
+  it("Verstoß bei nicht abgelehnter Verschachtelung", () => {
+    const m = new SubagentStreamMonitor(3);
+    m.feed(use("a"));
+    m.feed(use("n", "Agent", "a"));
+    expect(m.feed(result("n"))).toMatch(/nicht abgelehnt/);
   });
 
   it("andere Werkzeuge, kaputte Zeilen und fremde Ereignisse sind unauffällig", () => {
