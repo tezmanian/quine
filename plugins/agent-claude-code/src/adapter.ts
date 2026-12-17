@@ -3,7 +3,7 @@ import { hideWorktreeAgents, restoreWorktreeAgents, type HiddenAgents, type Rest
 import { ArgumentError, READ_TOOLS_MARKER, buildClaudeArgs, buildEnv, isUuid, mcpConfigJson } from "./args.js";
 import { probeMcpTools, type McpProbeResult } from "./mcp-probe.js";
 import { prepareSkills } from "./skills.js";
-import { SubagentStreamMonitor, isValidSubagentMax, prepareSubagentGuard, readGuardViolations, type SubagentGuard } from "./subagent-guard.js";
+import { SubagentStreamMonitor, checkGuardIntegrity, isValidSubagentMax, prepareSubagentGuard, readGuardViolations, type SubagentGuard } from "./subagent-guard.js";
 import { prepareSubagents } from "./subagents.js";
 import { StreamTranslator } from "./translate.js";
 
@@ -92,6 +92,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     let configDir: string | undefined;
     let proc: SpawnedProcess | undefined;
     let hidden: HiddenAgents | undefined;
+    let guard: SubagentGuard | undefined;
     const startedAt = Date.now();
     /** `done`-Ereignisse des Streams, die mit Zähler erst nach den Ablehnungen des Hooks folgen */
     const heldDone: AgentEvent[] = [];
@@ -141,7 +142,6 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       // Subagents (Entscheidung 0036 E, 0049): Das Werkzeug bleibt in --allowedTools gesperrt (Freigabe erst Baustein E). Der Mechanismus der Obergrenze
       // (Baustein B: Umgebungsvariablen, Hook mit Zähler, Stream-Prüfung) greift nur, wenn das Plugin ihn freigibt und der Worker `subagents` setzt.
       const requested = (task as AgentTask & { subagents?: { max?: unknown } }).subagents;
-      let guard: SubagentGuard | undefined;
       let monitor: SubagentStreamMonitor | undefined;
       let subagentEnv: { max: number; bgWaitMs: number } | undefined;
       if (requested !== undefined) {
@@ -197,7 +197,11 @@ export class ClaudeCodeAdapter implements AgentAdapter {
         this.log.warn("Subagent-Grenze verletzt, Lauf abgebrochen", { runId: task.runId, violation });
       }
       const { code } = await proc.wait();
-      if (guard !== undefined) for (const line of await readGuardViolations(ws, guard)) yield { type: "message", text: `Subagents: abgelehnt: ${redact(line)}` };
+      if (guard !== undefined) {
+        for (const line of await readGuardViolations(ws, guard)) yield { type: "message", text: `Subagents: abgelehnt: ${redact(line)}` };
+        // Gegenprüfung von außen: hat der Agent Skript oder Zähler des Hooks verändert, gilt der Lauf als fehlgeschlagen
+        violation ??= await checkGuardIntegrity(ws, guard);
+      }
       const finish = violation !== undefined ? [failed(`Subagents: Grenze verletzt, Lauf abgebrochen (${violation})`)] : translator.finish({ exitCode: code, stderr: redact(proc.stderr()), cancelled: entry.cancelled });
       // Zurücklegen vor dem `done`, damit der Worker nie einen Arbeitsbaum ohne Definitionen sieht; Änderungen des Agenten dort stehen im Live-Log
       const restored = await this.restoreAgents(ws, hidden);
@@ -215,6 +219,8 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       if (proc) await proc.kill().catch(() => undefined);
       // Auch bei Abbruch, Zeitlimit, Ausnahme und vorzeitigem Ende des Verbrauchers (idempotent)
       await this.restoreAgents(ws, hidden);
+      // Skript und Verzeichnis des Wächters sind schreibgeschützt: vor dem Löschen Rechte zurückgeben
+      if (configDir && guard !== undefined) await ws.exec(["chmod", "-R", "u+rwX", "--", guard.dir], { timeoutMs: 30_000 }).catch(() => undefined);
       if (configDir) await ws.exec(["rm", "-rf", "--", configDir], { timeoutMs: 30_000 }).catch(() => undefined);
     }
   }

@@ -693,12 +693,49 @@ describe("run: Obergrenze der Subagents (Entscheidung 0049, Baustein B)", () => 
     plays(ws, "success-write-file");
     const fake = ["sk", "ant", "oat01", "ABCDEFGHIJKL"].join("-");
     const base = ws.execHandler;
-    ws.execHandler = (cmd) => (cmd[0] === "cat" ? { code: 0, stdout: `Subagents: limit of 2 reached ${fake}\n`, stderr: "" } : base(cmd));
+    ws.execHandler = (cmd) => (cmd[0] === "cat" && cmd[2]?.endsWith("violations.log") ? { code: 0, stdout: `Subagents: limit of 2 reached ${fake}\n`, stderr: "" } : base(cmd));
     const events = await collect(enabled().run(withSubagents(2), ws));
     const line = events.find((e) => e.type === "message" && e.text.startsWith("Subagents: abgelehnt"));
     expect(line).toBeDefined();
     expect(JSON.stringify(line)).not.toContain(fake);
     expect(events.at(-1)).toMatchObject({ type: "done", ok: true });
+  });
+
+  it("manipulierter Wächter (Skript oder Zähler verändert): Lauf schlägt fehl, genau ein done", async () => {
+    for (const tamper of ["script", "counter"]) {
+      const ws = new FakeWorkspace();
+      plays(ws, "success-write-file");
+      const base = ws.execHandler;
+      ws.execHandler = (cmd) => {
+        if (tamper === "script" && cmd[0] === "sha256sum") return { code: 0, stdout: `${"0".repeat(64)}  x\n`, stderr: "" };
+        if (tamper === "counter" && cmd[0] === "cat" && cmd[2]?.endsWith("counter.json")) return { code: 0, stdout: '{"active":0}', stderr: "" };
+        return base(cmd);
+      };
+      const events = await collect(enabled().run(withSubagents(2), ws));
+      const dones = events.filter((e) => e.type === "done");
+      expect(dones).toHaveLength(1);
+      expect(dones[0]).toMatchObject({ ok: false, summary: expect.stringContaining("Subagent-Wächter manipuliert") });
+    }
+  });
+
+  it("unveränderter Wächter: Lauf gelingt; vor dem Löschen gibt der Adapter die Rechte des schreibgeschützten Verzeichnisses zurück", async () => {
+    const ws = new FakeWorkspace();
+    plays(ws, "success-write-file");
+    const events = await collect(enabled().run(withSubagents(2), ws));
+    expect(events.at(-1)).toMatchObject({ type: "done", ok: true });
+    const cmds = ws.execCalls.map((c) => c.cmd);
+    expect(cmds.some((c) => c[0] === "sha256sum")).toBe(true);
+    const chmodAt = cmds.findIndex((c) => c[0] === "chmod");
+    expect(cmds[chmodAt]).toEqual(["chmod", "-R", "u+rwX", "--", `${CONFIG_DIR}/subagent-guard`]);
+    expect(chmodAt).toBeLessThan(cmds.findIndex((c) => c[0] === "rm"));
+  });
+
+  it("ohne Freigabe: weder Skript noch Integritätsprüfung", async () => {
+    const ws = new FakeWorkspace();
+    plays(ws, "success-write-file");
+    const { adapter: a } = adapter();
+    await collect(a.run(withSubagents(2), ws));
+    expect(ws.execCalls.some((c) => c.cmd[0] === "sha256sum" || c.cmd[0] === "chmod")).toBe(false);
   });
 
   it("ungültige Grenze oder fehlgeschlagene Einrichtung: Lauf startet nicht (fail closed)", async () => {

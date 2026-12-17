@@ -91,3 +91,9 @@ Aufbau: temporäres Repo mit `.claude/agents/pr-agent.md`, `CLAUDE_CONFIG_DIR` a
 ## Subagent-Definitionen über `--agents` (Entscheidung 0049, Baustein D): nicht mit echter CLI belegt
 
 Belegt nur durch Tests mit Frontmatter-Fixtures und temporärem Git-Repo (`test/subagents.test.ts`): Definitionen kommen nur aus `refs/quine/default-branch` (und, falls vorhanden, `agents/` der Sammlung), das Frontmatter wird nach einer Allowlist gesäubert, `--agents` enthält nie `tools`. **Nicht belegt** (braucht Token): dass die CLI 2.1.330 `--agents` so annimmt, dass sie die Definitionen in `init.agents` zeigt und dass sie ohne `tools` höchstens die Rechte des Hauptlaufs erben. Die Funktion bleibt aus (`capabilities.subagents = false`).
+
+## Subagents: Obergrenze, Hintergrund-Zählung und Wächter (Entscheidung 0049, Baustein B), Stand 2026-12-17
+
+- **Getestet (ohne CLI):** Hook-Zähler mit `PreToolUse`/`SubagentStart`/`SubagentStop`/`PostToolUseFailure`, Parallelität unter Sperre, fail closed, Dateimodi (Skript 0444, Verzeichnis 0555, `state/` 0700, echter Lauf des Anlegeskripts), Integritätsprüfung (SHA-256, Zählerform), Stream-Auswerter mit Hintergrund-Subagents. Fixtures und Muster sind **nachgebaut**.
+- **Nicht belegt** (echter Lauf mit Token, Baustein E): Eingabe von `SubagentStart`/`SubagentStop` (`agent_id`), `SubagentStop` für jeden Subagent, Form des Hintergrundstarts und der Abschlussmeldung im Strom, Wirkung der Umgebungsvariablen. Siehe `inbox/2026-12-17-subagents-b-befunde.md`.
+- Die Funktion bleibt aus (`SUBAGENTS_ENABLED = false`, `capabilities.subagents = false`).
