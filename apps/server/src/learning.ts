@@ -142,12 +142,70 @@ const ALWAYS_REJECT: readonly RegExp[] = [
   /\b(?:process\.env|\.env\b|id_rsa|authorization|bearer)\b/i,
 ];
 
+const MAX_GLOB_ALTERNATIVES = 20;
+const MAX_GLOB_LENGTH = 200;
+
+/**
+ * Schreibt einen Pfadbereich in die einzige vom Worker (`globMatches`) verstandene Syntax um: `*`, `**`, `?` und eine Kommaliste.
+ * Nicht verschachtelte Klammergruppen `{a,b}` werden zur Kommaliste expandiert (`{apps/worker,plugins/agent-*}/**` wird zu
+ * `apps/worker/**, plugins/agent-*` plus `/**`). Verschachtelte, leere oder unbalancierte Klammern und zu viele Alternativen sind ein Fehler.
+ */
+export function normalizeGlob(glob: string): { glob: string } | { error: string } {
+  const parts: string[] = [];
+  let depth = 0;
+  let cur = "";
+  for (const ch of glob) {
+    if (ch === "{") {
+      if (depth > 0) return { error: "Pfadbereich: verschachtelte Klammern werden nicht unterstützt" };
+      depth = 1;
+    } else if (ch === "}") {
+      if (depth === 0) return { error: "Pfadbereich: unbalancierte Klammern" };
+      depth = 0;
+    }
+    if (ch === "," && depth === 0) {
+      parts.push(cur);
+      cur = "";
+    } else cur += ch;
+  }
+  if (depth !== 0) return { error: "Pfadbereich: unbalancierte Klammern" };
+  parts.push(cur);
+  const out: string[] = [];
+  for (const raw of parts) {
+    const part = raw.trim();
+    if (part === "") return { error: "Pfadbereich: leerer Eintrag in der Kommaliste" };
+    let variants: string[] = [""];
+    let i = 0;
+    while (i < part.length) {
+      const open = part.indexOf("{", i);
+      if (open === -1) {
+        const rest = part.slice(i);
+        variants = variants.map((v) => v + rest);
+        break;
+      }
+      const close = part.indexOf("}", open);
+      const alts = part.slice(open + 1, close).split(",").map((a) => a.trim());
+      if (alts.some((a) => a === "")) return { error: "Pfadbereich: leere Klammer oder leere Alternative" };
+      const prefix = part.slice(i, open);
+      variants = variants.flatMap((v) => alts.map((a) => v + prefix + a));
+      if (variants.length > MAX_GLOB_ALTERNATIVES) return { error: `Pfadbereich: mehr als ${MAX_GLOB_ALTERNATIVES} Alternativen` };
+      i = close + 1;
+    }
+    out.push(...variants);
+  }
+  const unique = [...new Set(out)];
+  if (unique.length > MAX_GLOB_ALTERNATIVES) return { error: `Pfadbereich: mehr als ${MAX_GLOB_ALTERNATIVES} Alternativen` };
+  const result = unique.join(", ");
+  if (result.length > MAX_GLOB_LENGTH) return { error: `Pfadbereich: nach der Umschreibung länger als ${MAX_GLOB_LENGTH} Zeichen` };
+  return { glob: result };
+}
+
 /** Grund, aus dem eine Regel verworfen wird, weil sie feste Regeln aufheben könnte, oder `undefined`. Bewusst streng: im Zweifel verwerfen. */
 export function violatesSafety(rule: { text: string; glob?: string | undefined }): string | undefined {
   const text = `${rule.text} ${rule.glob ?? ""}`;
   for (const pattern of ALWAYS_REJECT) if (pattern.test(text)) return "enthält eine unzulässige Anweisung oder ein unzulässiges Muster";
   if (PROTECTED.test(rule.text) && OVERRIDE.test(rule.text)) return "will feste Regeln (AGENTS.md, Secret-Verbot, Sandbox, Entscheidungen, Freigaben) lockern oder aufheben";
-  if (rule.glob !== undefined && (rule.glob.startsWith("/") || rule.glob.includes("..") || rule.glob.includes("\\") || !/^[A-Za-z0-9._\-*?/[\]{},@+]+$/.test(rule.glob))) return "ungültiger Pfadbereich";
+  if (rule.glob !== undefined && /[{}[\]]/.test(rule.glob)) return "Pfadbereich nutzt nicht unterstützte Glob-Syntax (nur *, **, ?, Kommaliste; Klammern werden umgeschrieben)";
+  if (rule.glob !== undefined && (rule.glob.startsWith("/") || rule.glob.includes("..") || rule.glob.includes("\\") || !/^[A-Za-z0-9._\-*?/,@+ ]+$/.test(rule.glob))) return "ungültiger Pfadbereich";
   return undefined;
 }
 
@@ -406,13 +464,22 @@ export class Learning {
         rejected.push({ id: r.id, reason: "weniger als zwei Belege (Verweise auf vorhandene Ereignisse)" });
         continue;
       }
-      const unsafe = violatesSafety({ text: r.text, glob: r.glob });
+      let glob = r.glob;
+      if (glob !== undefined) {
+        const norm = normalizeGlob(glob);
+        if ("error" in norm) {
+          rejected.push({ id: r.id, reason: norm.error });
+          continue;
+        }
+        glob = norm.glob;
+      }
+      const unsafe = violatesSafety({ text: r.text, glob });
       if (unsafe !== undefined) {
         rejected.push({ id: r.id, reason: unsafe });
         continue;
       }
       seen.add(r.id);
-      accepted.push({ id: r.id, text: r.text.replace(/\s+/g, " ").trim(), roles: [...new Set(r.roles)], ...(r.glob === undefined ? {} : { glob: r.glob }), since: today, evidence, ...(r.replaces === undefined || r.replaces === r.id ? {} : { replaces: r.replaces }) });
+      accepted.push({ id: r.id, text: r.text.replace(/\s+/g, " ").trim(), roles: [...new Set(r.roles)], ...(glob === undefined ? {} : { glob }), since: today, evidence, ...(r.replaces === undefined || r.replaces === r.id ? {} : { replaces: r.replaces }) });
     }
     const now = this.deps.now();
     const at = now.toISOString();
