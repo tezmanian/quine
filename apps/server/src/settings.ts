@@ -5,6 +5,8 @@ import { z } from "zod";
 import { DEFAULT_BRANCH_TEMPLATE, SAMPLE_BRANCH_VARS, validateTemplate } from "@quine/core";
 import type { Id, Logger } from "@quine/plugin-sdk";
 import type { Actor } from "./auth.js";
+import { SEVERITIES } from "./audit-parsers.js";
+import { GROUPINGS, validateLabelList } from "./audit-tickets.js";
 import { ApiError } from "./errors.js";
 import { MAX_SCHEDULE_WINDOWS_LENGTH, SCHEDULE_APPLY_TO, isValidTimeZone, parseWindows, resolveTimeZone, validateWindows, type ScheduleApplyTo, type ScheduleConfig } from "./schedule.js";
 import { HISTORY_KEY_PREFIX, clipHistoryValue, type HistoryEntry, type SettingsHistory } from "./settings-history.js";
@@ -65,6 +67,7 @@ export type StringFormat =
   | "glob-list"
   | "host-list"
   | "https-url"
+  | "label-list"
   | "liquid-template"
   | "model-name"
   | "path-list"
@@ -83,6 +86,7 @@ export const FORMAT_VALIDATORS: Record<StringFormat, (value: string) => string |
   "glob-list": validateArtifactGlobs,
   "host-list": validateHostList,
   "https-url": validateHttpsUrl,
+  "label-list": validateLabelList,
   "liquid-template": (value) => validateTemplate(value, SAMPLE_BRANCH_VARS as unknown as Record<string, unknown>),
   "model-name": validateModelName,
   "path-list": validatePathList,
@@ -1927,6 +1931,78 @@ export const REGISTRY: readonly SettingDef[] = [
     unit: "minutes",
     section: "automations",
     messages: { int: "automations.timeoutMinutes muss eine ganze Zahl sein", min: "automations.timeoutMinutes muss mindestens 1 sein", max: "automations.timeoutMinutes darf höchstens 120 sein" },
+  }),
+  boolSetting({
+    key: "automations.audit.createTickets",
+    scope: "project",
+    default: false,
+    label: "Tickets aus Audit-Befunden anlegen",
+    description:
+      "An: Ein erfolgreicher Lauf einer Audit-Automatisierung legt für neue Befunde Tickets an, kommentiert bekannte Tickets bei neuen Angaben und meldet im Ticket, wenn ein Befund nicht mehr gefunden wird (nur wenn auch automations.enabled an ist und der Tracker das Anlegen anbietet). Aus (Standard): Die Befunde stehen nur im Lauf-Protokoll; so zeigt ein erster Lauf, was Tickets bekämen.",
+    section: "automations",
+    messages: { bool: "automations.audit.createTickets muss true oder false sein" },
+  }),
+  choiceSetting({
+    key: "automations.audit.minSeverity",
+    scope: "project",
+    options: [...SEVERITIES],
+    optionLabels: { low: "Niedrig", moderate: "Mittel", high: "Hoch", critical: "Kritisch" },
+    default: "high",
+    label: "Mindest-Schweregrad für Tickets",
+    description: "Nur Befunde ab diesem Schweregrad bekommen ein Ticket (Standard: Hoch). Die übrigen stehen im Lauf-Protokoll.",
+    section: "automations",
+    messages: { choice: "automations.audit.minSeverity muss low, moderate, high oder critical sein" },
+  }),
+  intSetting({
+    key: "automations.audit.maxNewTickets",
+    scope: "project",
+    min: 1,
+    max: 50,
+    default: 5,
+    unit: "count",
+    label: "Neue Tickets je Lauf (Obergrenze)",
+    description: "Höchstzahl neuer Tickets je Lauf (bei Ticket je Befund). Der Rest steht im Lauf-Protokoll, ein Hinweis-Kommentar am ersten angelegten Ticket nennt ihn; beim nächsten Lauf kommen weitere dazu.",
+    section: "automations",
+    messages: { int: "automations.audit.maxNewTickets muss eine ganze Zahl sein", min: "automations.audit.maxNewTickets muss mindestens 1 sein", max: "automations.audit.maxNewTickets darf höchstens 50 sein" },
+  }),
+  choiceSetting({
+    key: "automations.audit.grouping",
+    scope: "project",
+    options: [...GROUPINGS],
+    optionLabels: { finding: "Ein Ticket je Befund", run: "Ein Sammelticket je Lauf" },
+    default: "finding",
+    label: "Tickets je Befund oder je Lauf",
+    description: "Ein Ticket je Befund (Standard): Duplikate und Erledigung bleiben einfach. Ein Sammelticket je Lauf hilft bei sehr vielen Befunden (höchstens 50 Befunde im Ticket).",
+    section: "automations",
+    messages: { choice: "automations.audit.grouping muss finding oder run sein" },
+  }),
+  stringSetting({
+    key: "automations.audit.labels",
+    scope: "project",
+    default: "",
+    maxLength: 500,
+    format: "label-list",
+    label: "Labels der Audit-Tickets",
+    description: "Kommagetrennte Labels, die jedes erzeugte Ticket bekommt (höchstens 20, je 50 Zeichen). Labels mit dem Anfang quine: setzt nur Quine selbst. Leer (Standard): keine.",
+    section: "automations",
+  }),
+  stringSetting({
+    key: "automations.audit.milestone",
+    scope: "project",
+    default: "",
+    maxLength: 100,
+    label: "Meilenstein der Audit-Tickets",
+    description: "Titel oder Nummer des Meilensteins, dem die erzeugten Tickets zugeordnet werden. Leer (Standard): keiner.",
+    section: "automations",
+  }),
+  boolSetting({
+    key: "automations.audit.quineLabel",
+    scope: "project",
+    default: false,
+    label: "Label der Ticket-Annahme an Audit-Tickets",
+    description: "An: Erzeugte Tickets bekommen das Label der Ticket-Annahme des Projekts (quine), und Quine nimmt sie selbst auf. Aus (Standard): Ein Mensch entscheidet, welches Ticket Quine bearbeitet.",
+    section: "automations",
+    messages: { bool: "automations.audit.quineLabel muss true oder false sein" },
   }),
   choiceSetting({
     key: "learning.mode",

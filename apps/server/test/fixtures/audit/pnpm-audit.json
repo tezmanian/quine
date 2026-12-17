@@ -1,0 +1,176 @@
+{
+  "actions": [],
+  "advisories": {
+    "1102341": {
+      "findings": [
+        {
+          "version": "0.21.5",
+          "paths": [
+            "apps/cli > vitest@2.1.9 > @vitest/mocker@2.1.9 > vite@5.4.21 > esbuild@0.21.5",
+            "apps/cli > vitest@2.1.9 > vite@5.4.21 > esbuild@0.21.5"
+          ]
+        },
+        {
+          "version": "0.18.20",
+          "paths": [
+            "plugins/storage-sqlite > drizzle-kit@0.31.11 > @esbuild-kit/esm-loader@2.6.5 > @esbuild-kit/core-utils@3.3.2 > esbuild@0.18.20"
+          ]
+        }
+      ],
+      "deleted": null,
+      "references": "- https://github.com/evanw/esbuild/security/advisories/GHSA-67mh-4wv8-2f99\n- https://github.com/evanw/esbuild/commit/de85afd65edec9ebc44a11e245fd9e9a2e99760d\n- https://github.com/advisories/GHSA-67mh-",
+      "created": "2025-02-10T17:48:07.000Z",
+      "id": 1102341,
+      "npm_advisory_id": null,
+      "overview": "### Summary\n\nesbuild allows any websites to send any request to the development server and read the response due to default CORS settings.\n\n### Details\n\nesbuild sets `Access-Control-Allow-Origin: *` header to all requests, including the SSE connection, which allows any websites to send any request t",
+      "title": "esbuild enables any website to send any requests to the development server and read the response",
+      "metadata": null,
+      "cves": [],
+      "access": "public",
+      "severity": "moderate",
+      "module_name": "esbuild",
+      "vulnerable_versions": "<=0.24.2",
+      "github_advisory_id": "GHSA-67mh-4wv8-2f99",
+      "recommendation": "Upgrade to version 0.25.0 or later",
+      "patched_versions": ">=0.25.0",
+      "updated": "2025-02-10T17:48:08.000Z",
+      "cvss": {
+        "score": 5.3,
+        "vectorString": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:H/I:N/A:N"
+      },
+      "cwe": [
+        "CWE-346"
+      ],
+      "url": "https://github.com/advisories/GHSA-67mh-4wv8-2f99"
+    },
+    "1139528": {
+      "findings": [
+        {
+          "version": "2.1.9",
+          "paths": [
+            "apps/cli > vitest@2.1.9",
+            "apps/server > vitest@2.1.9"
+          ]
+        }
+      ],
+      "deleted": null,
+      "references": "- https://github.com/vitest-dev/vitest/security/advisories/GHSA-5xrq-8626-4rwp\n- https://github.com/vitest-dev/vitest/blob/eb1abf08573032a532015b999ad3501c5e89e3bb/packages/browser/src/node/commands/f",
+      "created": "2026-06-01T14:09:53.000Z",
+      "id": 1139528,
+      "npm_advisory_id": null,
+      "overview": "### Summary\nArbitrary file can be read on Windows when Vitest UI server is listening, especially when exposed to the network.\n\n### Impact\nOnly users that match either of the following conditions are affected:\n\n- explicitly exposes the Vitest UI server to the network (using `--api.host` or [`api.host",
+      "title": "When Vitest UI server is listening, arbitrary file can be read and executed",
+      "metadata": null,
+      "cves": [
+        "CVE-2026-47429"
+      ],
+      "access": "public",
+      "severity": "critical",
+      "module_name": "vitest",
+      "vulnerable_versions": "<3.2.6",
+      "github_advisory_id": "GHSA-5xrq-8626-4rwp",
+      "recommendation": "Upgrade to version 3.2.6 or later",
+      "patched_versions": ">=3.2.6",
+      "updated": "2026-08-13T18:19:30.000Z",
+      "cvss": {
+        "score": 9.8,
+        "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+      },
+      "cwe": [
+        "CWE-22",
+        "CWE-862"
+      ],
+      "url": "https://github.com/advisories/GHSA-5xrq-8626-4rwp"
+    },
+    "1242658": {
+      "findings": [
+        {
+          "version": "5.4.21",
+          "paths": [
+            "apps/cli > vitest@2.1.9 > @vitest/mocker@2.1.9 > vite@5.4.21",
+            "apps/cli > vitest@2.1.9 > vite@5.4.21"
+          ]
+        }
+      ],
+      "deleted": null,
+      "references": "- https://github.com/vitejs/launch-editor/security/advisories/GHSA-587h-7wmj-h5pm\n- https://nvd.nist.gov/vuln/detail/CVE-2026-112942\n- https://github.com/vitejs/launch-editor/commit/f13cd835d4b8e860b1",
+      "created": "2026-10-20T19:48:25.000Z",
+      "id": 1242658,
+      "npm_advisory_id": null,
+      "overview": "### Summary\n\n`launch-editor` checked `fs.existsSync(fileName)` before passing a supplied path to an editor command. On Windows, an attacker can bypass this check with a crafted path ending in `\\\\..:line:column`. This removes the requirement that the attacker be able to place a file with a malicious ",
+      "title": "launch-editor: `fs.existsSync()` existence check can be bypassed on Windows",
+      "metadata": null,
+      "cves": [
+        "CVE-2026-112942"
+      ],
+      "access": "public",
+      "severity": "high",
+      "module_name": "vite",
+      "vulnerable_versions": "<=6.4.3",
+      "github_advisory_id": "GHSA-587h-7wmj-h5pm",
+      "recommendation": "Upgrade to version 6.4.4 or later",
+      "patched_versions": ">=6.4.4",
+      "updated": "2026-10-20T19:48:26.000Z",
+      "cvss": {
+        "score": 0,
+        "vectorString": null
+      },
+      "cwe": [
+        "CWE-77"
+      ],
+      "url": "https://github.com/advisories/GHSA-587h-7wmj-h5pm"
+    },
+    "1242724": {
+      "findings": [
+        {
+          "version": "5.4.21",
+          "paths": [
+            "apps/cli > vitest@2.1.9 > @vitest/mocker@2.1.9 > vite@5.4.21",
+            "apps/cli > vitest@2.1.9 > vite@5.4.21"
+          ]
+        }
+      ],
+      "deleted": null,
+      "references": "- https://github.com/vitejs/vite/security/advisories/GHSA-9jrq-w75r-8gcw\n- https://nvd.nist.gov/vuln/detail/CVE-2026-112945\n- https://github.com/vitejs/vite/pull/23653\n- https://github.com/vitejs/vite",
+      "created": "2026-10-21T16:48:14.000Z",
+      "id": 1242724,
+      "npm_advisory_id": null,
+      "overview": "### Summary\n\nWhen accessing a malicious site while a dev server using Vite is running, that site was able to load scripts in a page served by the dev server.\n\n### Impact\n\nOnly apps that match the following conditions are affected:\n\n- the dev server passes an unchanged browser request URL to `server.",
+      "title": "Vite: Cross origin script execution through Vite custom middleware",
+      "metadata": null,
+      "cves": [
+        "CVE-2026-112945"
+      ],
+      "access": "public",
+      "severity": "low",
+      "module_name": "vite",
+      "vulnerable_versions": "<=6.4.3",
+      "github_advisory_id": "GHSA-9jrq-w75r-8gcw",
+      "recommendation": "Upgrade to version 6.4.4 or later",
+      "patched_versions": ">=6.4.4",
+      "updated": "2026-10-21T16:48:15.000Z",
+      "cvss": {
+        "score": 0,
+        "vectorString": null
+      },
+      "cwe": [
+        "CWE-80"
+      ],
+      "url": "https://github.com/advisories/GHSA-9jrq-w75r-8gcw"
+    }
+  },
+  "muted": [],
+  "metadata": {
+    "vulnerabilities": {
+      "info": 0,
+      "low": 1,
+      "moderate": 11,
+      "high": 2,
+      "critical": 4
+    },
+    "dependencies": 557,
+    "devDependencies": 0,
+    "optionalDependencies": 0,
+    "totalDependencies": 557
+  }
+}

@@ -22,7 +22,7 @@ Die Spezifikation steht nach Themen in `docs/spec/`, eine Datei je Thema.
 - [Audit-Log](docs/spec/audit-log.md)
 - [Aufgaben aus dem Chat (Entscheidung 0042, Baustein A)](docs/spec/aufgaben-aus-dem-chat.md)
 - [Automatisch mergen (Entscheidung 0030)](docs/spec/automatisch-mergen.md)
-- [Automatisierungen je Projekt (Entscheidung 0047, Bausteine A und C)](docs/spec/automatisierungen-je-projekt.md)
+- [Automatisierungen je Projekt (Entscheidung 0047, Bausteine A, B und C)](docs/spec/automatisierungen-je-projekt.md)
 - [Befehlspalette und Tastenkürzel (Web-UI)](docs/spec/befehlspalette-und-tastenkuerzel.md)
 - [Benachrichtigungen (Webhook, ntfy, E-Mail)](docs/spec/benachrichtigungen.md)
 - [Benutzer, Anmeldung und Rollen](docs/spec/benutzer-anmeldung-und-rollen.md)

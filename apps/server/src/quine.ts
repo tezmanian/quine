@@ -1,7 +1,7 @@
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PluginHost, TypedEventBus, envSecretSource, type DiscoveredPlugin } from "@quine/core";
-import type { Logger, StorageProvider, Task } from "@quine/plugin-sdk";
+import type { Id, Logger, StorageProvider, Task } from "@quine/plugin-sdk";
 import { Access } from "./access.js";
 import { ProjectRoleStore, type ProjectRoles } from "./project-roles.js";
 import { migrateMemberRoles } from "./role-migration.js";
@@ -19,7 +19,7 @@ import { QualityScorecard } from "./quality-scorecard.js";
 import { QualityStore } from "./quality-store.js";
 import { BranchNames } from "./branch-names.js";
 import { TicketKinds } from "./ticket-kind.js";
-import { CapabilityCache } from "./tracker-extensions.js";
+import { CapabilityCache, auditedTrackerExtensions } from "./tracker-extensions.js";
 import { ChatAccounts } from "./chat-accounts.js";
 import { chatExtensions } from "./chat-extensions.js";
 import { ChatService, type ChatEventsMode } from "./chat.js";
@@ -29,7 +29,9 @@ import { RUN_RETENTION_DELAY_MS, RUN_RETENTION_INTERVAL_MS, RunRetention } from 
 import { AUDIT_RETENTION_DELAY_MS, AUDIT_RETENTION_INTERVAL_MS, AuditRetention } from "./audit-retention.js";
 import { CheckOutcomeReports } from "./check-outcome.js";
 import { CiHoldReports } from "./ci-hold.js";
-import { AuditLog } from "./audit-log.js";
+import { AuditLog, SYSTEM_AUDIT_ACTOR } from "./audit-log.js";
+import { AuditTickets, FindingStore, parseLabelList, type AuditTicketSettings, type Grouping } from "./audit-tickets.js";
+import { SEVERITIES, type Severity } from "./audit-parsers.js";
 import { PrunedStore } from "./run-files.js";
 import { RUN_STATE_PRUNE_DELAY_MS, RUN_STATE_PRUNE_INTERVAL_MS, RunStatePruner } from "./run-state-prune.js";
 import { WIP_CLEANUP_DELAY_MS, WIP_CLEANUP_INTERVAL_MS, WipCleanup } from "./wip-cleanup.js";
@@ -917,8 +919,48 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
   // Automatisierungen (Entscheidung 0047, Baustein A): alles Standard aus; Zeitplan und „nach Merge auf main“, ein Befehl des Projekts in der Sandbox
   const automationsEnabledDef = REGISTRY.find((e): e is BoolSettingDef => e.key === "automations.enabled" && e.type === "bool");
   const automationsTimeoutDef = REGISTRY.find((e): e is IntSettingDef => e.key === "automations.timeoutMinutes" && e.type === "int");
+  // Tickets aus Audit-Befunden (Baustein B): Einstellungen `automations.audit.*`, Tracker des Projekts über die auditierte Hülle (`ticket.create`)
+  const auditDef = <K extends SettingDef["type"]>(key: string, type: K): Extract<SettingDef, { type: K }> | undefined => REGISTRY.find((e) => e.key === key && e.type === type) as Extract<SettingDef, { type: K }> | undefined;
+  const auditSetting = <K extends SettingDef["type"], V>(key: string, type: K, pick: (def: Extract<SettingDef, { type: K }>) => V, fallback: V): V => {
+    const def = auditDef(key, type);
+    return def ? pick(def) : fallback;
+  };
+  const auditCapabilities = new CapabilityCache({ log });
+  const auditTickets = new AuditTickets({
+    store: new FindingStore({ dataDir: config.dataDir, log }),
+    log,
+    target: async (projectId) => {
+      const project = await storage.projects.get(projectId);
+      if (!project?.trackerPlugin) return undefined;
+      const provider = trackers.get(project.trackerPlugin);
+      if (!provider) return undefined;
+      let trackerProject: string;
+      try {
+        trackerProject = trackerProjectFromRepoUrl(project.repoUrl);
+      } catch {
+        return undefined;
+      }
+      const tracker = auditedTrackerExtensions(provider, { audit, projectId, actor: SYSTEM_AUDIT_ACTOR, pluginId: project.trackerPlugin, cache: auditCapabilities, allowedLabels: [project.intakeLabel], detailNote: "Automatisierung Audit" });
+      return { tracker, project: trackerProject, intakeLabel: project.intakeLabel, comment: (externalId, body) => provider.comment(externalId, body) };
+    },
+  });
+  const auditSettings = (projectId: Id): AuditTicketSettings => {
+    const severity = auditSetting("automations.audit.minSeverity", "choice", (d) => settings.resolve(d, projectId).value, "high");
+    const grouping = auditSetting("automations.audit.grouping", "choice", (d) => settings.resolve(d, projectId).value, "finding");
+    return {
+      createTickets: auditSetting("automations.audit.createTickets", "bool", (d) => settings.resolve(d, projectId).value === true, false),
+      minSeverity: (SEVERITIES as readonly string[]).includes(severity) ? (severity as Severity) : "high",
+      maxNewTickets: auditSetting("automations.audit.maxNewTickets", "int", (d) => settings.resolve(d, projectId).value, 5),
+      grouping: grouping === "run" ? ("run" satisfies Grouping) : "finding",
+      labels: parseLabelList(auditSetting("automations.audit.labels", "string", (d) => settings.resolve(d, projectId).value, "")),
+      milestone: auditSetting("automations.audit.milestone", "string", (d) => settings.resolve(d, projectId).value, "").trim(),
+      quineLabel: auditSetting("automations.audit.quineLabel", "bool", (d) => settings.resolve(d, projectId).value === true, false),
+    };
+  };
   const automations = new Automations({
     store: new AutomationStore({ dataDir: config.dataDir, log }),
+    tickets: auditTickets,
+    auditSettings,
     storage: uow.read,
     systemTask: (tx, project) => learning.systemTask(tx, project),
     audit,
