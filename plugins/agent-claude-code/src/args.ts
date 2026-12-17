@@ -5,7 +5,7 @@ import { BASE_ALLOWED_TOOLS, skillRule } from "./tools.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SERVER_NAME = /^[A-Za-z0-9_-]{1,64}$/;
-const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,127}$/;
+export const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,127}$/;
 const EFFORTS = ["low", "medium", "high"] as const;
 
 export class ArgumentError extends Error {
@@ -83,7 +83,10 @@ export function allowedTools(servers: AgentTask["mcpServers"], skills: readonly 
  * Mit `skills` kommen `--disable-slash-commands` oder `--plugin-dir`/`--settings` vor `--allowedTools` dazu. Der Prompt kommt über stdin. `mcpConfig` ist der Pfad einer Datei im Container oder (ohne Server) ein JSON-Text.
  * Nie dabei: `--bare` (liest nur `ANTHROPIC_API_KEY`, kein Abo-Token) und `--dangerously-skip-permissions`.
  */
-export function buildClaudeArgs(task: Pick<AgentTask, "runId" | "mcpServers" | "model" | "effort">, mcpConfig: string, skills?: SkillArgs, readOnly?: Readonly<Record<string, readonly string[]>>, extraSettings?: Record<string, unknown>): string[] {
+export function buildClaudeArgs(task: Pick<AgentTask, "runId" | "mcpServers" | "model" | "effort">, mcpConfig: string, skills?: SkillArgs, readOnly?: Readonly<Record<string, readonly string[]>>, fifth?: Record<string, unknown> | string, sixth?: string): string[] {
+  // Fünftes Argument: Hook-Einstellung (Baustein B, Objekt) oder `--agents`-JSON (Baustein D, Text); beide Formen bleiben gültig, `sixth` ergänzt den Text.
+  const extraSettings = typeof fifth === "string" ? undefined : fifth;
+  const agentsJson = typeof fifth === "string" ? fifth : sixth;
   if (!isUuid(task.runId)) throw new ArgumentError("runId muss eine UUID sein (wird als --session-id benutzt)");
   const args = [
     "-p",
@@ -112,6 +115,8 @@ export function buildClaudeArgs(task: Pick<AgentTask, "runId" | "mcpServers" | "
     if (!(EFFORTS as readonly string[]).includes(task.effort)) throw new ArgumentError(`effort ungültig: ${String(task.effort)}`);
     args.push("--effort", task.effort);
   }
+  // Subagent-Definitionen aus Standard-Branch/Sammlung (Entscheidung 0049, Baustein D); `Agent`/`Task` bleibt in `--allowedTools` gesperrt
+  if (agentsJson !== undefined) args.push("--agents", agentsJson);
   return args;
 }
 
