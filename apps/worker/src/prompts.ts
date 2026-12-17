@@ -878,6 +878,23 @@ function fixRepoNote(fix: { repoId?: string }): string[] {
   return fix.repoId === undefined ? [] : [`This fix concerns the pull request of the repository \`${oneLine(fix.repoId, 100)}\` (its folder in the working directory is named like the repository ID). Change files only in that repository; the other repositories of the task stay as they are.`];
 }
 
+/** Zeile der Zusammenfassung je Befund (Baustein „Befund erst per Test nachstellen“) */
+export const FINDING_REPRO_SUMMARY = "For each finding list: test name, red before the fix, green after the fix (or why no test was possible).";
+
+/**
+ * Baustein „Befund erst per Test nachstellen“ für Fix-Läufe mit Review-Befunden. `subject` nennt, worauf sich die Schritte beziehen.
+ * Die Test-Namen stehen auch in der Commit-Nachricht: Der Review der Folgerunde liest sie über `git log` und prüft die Tests.
+ */
+export function findingRepro(subject: string): string[] {
+  return [
+    `Reproduce every important finding in ${subject} with a test first (mandatory order):`,
+    "1. Write down the scenario of the finding (input -> wrong result).",
+    "2. Write a test that checks exactly this scenario and is RED before the fix. Run it and note the red run briefly.",
+    "3. Fix the cause, the test turns green. Also cover related cases from the same finding (other formats, hosts, limits).",
+    `4. ${FINDING_REPRO_SUMMARY} Put the same test names per finding into the commit message, so the next review round can check them. If a test is not possible (e.g. a pure documentation finding), give the reason instead.`,
+  ];
+}
+
 /**
  * Prompt für die Reparatur der roten CI in einem schon geöffneten Pull Request (Entscheidung 0022). Der Auszug aus dem Log ist
  * fremder Text: Er steht zwischen Begrenzern mit einer Zufallsmarke (der Text kann sie nicht kennen und nicht fälschen), ist
@@ -922,6 +939,8 @@ export function fixPrompt(task: Pick<Task, "title" | "body">, plans: readonly Pl
           `<<<FINDINGS ${nonce}>>>`,
           neutralizeData(fix.reviewFindings).replaceAll(nonce, "[marker removed]"),
           `<<<END FINDINGS ${nonce}>>>`,
+          "",
+          ...findingRepro("the findings above"),
           "",
         ]),
     ...(resumed ? [RESUMED_NOTE, ""] : []),
@@ -1117,12 +1136,14 @@ export function reviewAgentFixPrompt(task: Pick<Task, "title" | "body">, plans: 
     neutralizeData(fix.text).replaceAll(nonce, "[marker removed]"),
     end,
     "",
+    ...findingRepro("the findings above"),
+    "",
     ...(resumed ? [RESUMED_NOTE, ""] : []),
     setupNote(setup, mode),
     e2eNote(e2e, mode, setup),
     guardsOrder(mode, setup),
     `${testsOrder(mode, "Run the affected tests and make sure they pass.")} ${commitOrder(mode)}`,
-    "At the end, answer with a short summary: What did you change per finding (or why not).",
+    `At the end, answer with a short summary: What did you change per finding (or why not). ${FINDING_REPRO_SUMMARY}`,
   ]
     .filter((line, i, all) => !(line === "" && all[i - 1] === ""))
     .join("\n"),
@@ -1297,6 +1318,15 @@ function reviewMembersNote(members: readonly { repoId: string; headSha: string; 
   return ["The task changes several repositories; each has its own pull request. Review ALL of the diffs together, as one change:", ...lines, "Prefix the \"file\" of every finding with the repository ID and a colon (e.g. `web:src/app.tsx`); a finding that concerns the interplay of the repositories goes to the repository where it has to be fixed.", ""];
 }
 
+/** Abschnitt „Follow-up round“ im Review-Prompt: prüft die Tests, die der Fix-Lauf je Befund nennt (siehe `findingRepro`) */
+export function followUpRoundSection(base: string): string[] {
+  return [
+    "Follow-up round: Fix runs after an earlier review name a test per finding (test name, red before, green after) in their commit messages.",
+    `If \`git log origin/${base}..HEAD\` contains such fix commits, check for each named test: Does it exist in the diff? Does it really cover the earlier finding (not just green, but the scenario input -> wrong result)? Does it cover related cases (other formats, hosts, limits)? A missing or non-matching test is an "important" finding. A finding the fix reports as not testable needs a plausible reason, otherwise it is "important".`,
+    "",
+  ];
+}
+
 /**
  * Prompt des Review-Agenten (Entscheidung 0022, Baustein C): Der Agent prüft den Branch nur lesend gegen Plan, Entscheidungen,
  * AGENTS.md, Sicherheit und Tests und schreibt die Befunde nach `REVIEW_FILE`. Aufgabentext und Plan sind Daten: Der Aufgabentext
@@ -1349,6 +1379,7 @@ export function reviewPrompt(
     ciSection(review.ci, nonce),
     previewSection(review.preview, nonce),
     planCheckSection(review.planCheck, nonce),
+    ...followUpRoundSection(base),
     "Review against this yardstick:",
     "- Plan: Do the changes implement the plan and the task, without anything unnecessary?",
     `- Decisions: Does anything contradict the decisions in ${dir}/?`,
