@@ -628,3 +628,40 @@ describe("run: Definitionen des Arbeitsbaums (Entscheidung 0049, Baustein A)", (
     expect(manifest.capabilities?.subagents).toBe(false);
   });
 });
+
+describe("run: Subagent-Definitionen (Entscheidung 0049, Baustein D)", () => {
+  const def = "---\nname: helper\ndescription: Hilft\ntools: Bash\n---\nHelp.\n";
+  const withDefs = (ws: FakeWorkspace): void => {
+    ws.execHandler = (cmd) => {
+      if (cmd[0] === "mktemp") return { code: 0, stdout: "/tmp/quine-claude-aB3dEf\n", stderr: "" };
+      if (cmd.includes("ls-tree") && cmd.includes("refs/quine/default-branch")) return { code: 0, stdout: `100644 blob ${"a".repeat(40)} ${String(def.length).padStart(7)}\t.claude/agents/helper.md\0`, stderr: "" };
+      if (cmd.includes("show")) return { code: 0, stdout: def, stderr: "" };
+      return { code: 0, stdout: "", stderr: "" };
+    };
+  };
+  it("mit subagents.max: --agents mit gesäuberter Definition, Task/Agent weiter nicht in --allowedTools", async () => {
+    const ws = new FakeWorkspace();
+    withDefs(ws);
+    plays(ws, "success-write-file");
+    const { adapter: a } = adapter();
+    const events = await collect(a.run({ ...task(), subagents: { max: 2 } } as ReturnType<typeof task>, ws));
+    const args = ws.claude!.cmd.slice(1);
+    const json = JSON.parse(args[args.indexOf("--agents") + 1]!) as Record<string, Record<string, string>>;
+    expect(json).toEqual({ helper: { description: "Hilft", prompt: "Help." } });
+    expect(events).toContainEqual({ type: "message", text: expect.stringContaining("Feld tools in Definition helper gestrichen") });
+    const allowed = args[args.indexOf("--allowedTools") + 1]!.split(",");
+    expect(allowed).not.toContain("Task");
+    expect(allowed).not.toContain("Agent");
+  });
+  it("ohne Feld oder mit ungültigem max: kein --agents, es wird nicht gelesen", async () => {
+    for (const sub of [undefined, { max: 0 }, { max: 9 }, { max: 1.5 }, { max: "3" }]) {
+      const ws = new FakeWorkspace();
+      withDefs(ws);
+      plays(ws, "success-write-file");
+      const { adapter: a } = adapter();
+      await collect(a.run({ ...task(), ...(sub === undefined ? {} : { subagents: sub }) } as ReturnType<typeof task>, ws));
+      expect(ws.claude!.cmd).not.toContain("--agents");
+      expect(ws.execCalls.some((c) => c.cmd.includes("show"))).toBe(false);
+    }
+  });
+});

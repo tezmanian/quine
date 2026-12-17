@@ -80,3 +80,7 @@ Aufbau: temporäres Repo mit `.claude/agents/pr-agent.md`, `CLAUDE_CONFIG_DIR` a
 - Wie genau die CLI ein erreichtes **Abo-Limit** meldet (Wortlaut, `error`-Feld, ob und wie `resetsAt` angegeben wird, ob ein `rate_limit_event` kommt). Erkannt werden mehrere bekannte Formen (siehe README, „Limits“); ob eine davon die echte ist, zeigt erst ein echtes Limit.
 - Wie die CLI eine mit `--permission-prompts none` automatisch abgelehnte Werkzeugnutzung im Stream meldet. Das Plugin verlässt sich auf `result.permission_denials` (dokumentiert) und erkennt zusätzlich den Text im `tool_result`.
 - Unter Windows ist `claude` auf diesem Rechner nicht im Suchpfad; `detect()` meldet hier `installed: false`. Läufe sind davon nicht abhängig (die CLI liegt im Image).
+
+## Subagent-Definitionen über `--agents` (Entscheidung 0049, Baustein D): nicht mit echter CLI belegt
+
+Belegt nur durch Tests mit Frontmatter-Fixtures und temporärem Git-Repo (`test/subagents.test.ts`): Definitionen kommen nur aus `refs/quine/default-branch` (und, falls vorhanden, `agents/` der Sammlung), das Frontmatter wird nach einer Allowlist gesäubert, `--agents` enthält nie `tools`. **Nicht belegt** (braucht Token): dass die CLI 2.1.330 `--agents` so annimmt, dass sie die Definitionen in `init.agents` zeigt und dass sie ohne `tools` höchstens die Rechte des Hauptlaufs erben. Die Funktion bleibt aus (`capabilities.subagents = false`).
