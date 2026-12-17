@@ -357,7 +357,7 @@ export interface WorkerServiceDeps {
   /** Merkt die vom Worker gemeldeten Skills je Projekt (nur Datei im dataDir); ohne: die Meldung wird angenommen und verworfen */
   projectSkills?: Pick<ProjectSkills, "set">;
   /** Review-Agent (Entscheidung 0022, Baustein C); ohne: keine review-Jobs, keine Reaktion auf geöffnete PRs */
-  review?: Pick<ReviewAgent, "notePush" | "begin" | "complete" | "baseOf"> & Partial<Pick<ReviewAgent, "ciFor" | "membersOf" | "planCheckFor" | "notePlanCheck" | "followUpFor">>;
+  review?: Pick<ReviewAgent, "notePush" | "begin" | "complete" | "baseOf"> & Partial<Pick<ReviewAgent, "ciFor" | "followUpFor" | "membersOf" | "notePlanCheck" | "planCheckFor" | "takeNotFinished">>;
   /** Ist das Projekt pausiert (`project.paused`)? Dann werden fällige Jobs seiner Aufgaben zurückgestellt; ohne: nie */
   paused?: (projectId: Id) => boolean;
   /** Planung mit Prüfern (Entscheidung 0029, Baustein C); ohne: kein Prüfer-Ablauf */
@@ -484,7 +484,9 @@ export class WorkerService {
       // CI-Ergebnis des Kopfs als Daten für den Reviewer: außerhalb der Transaktion, best effort (scheitert nie den Job).
       if (review && this.deps.review?.ciFor) {
         const ci = await this.deps.review.ciFor(step.result.project, review.headSha).catch(() => undefined);
-        if (ci) step.result.review = { ...review, ci };
+        // `review.waitForCi`: Die Wartezeit lief ab, bevor die CI fertig war: Vermerk für den Reviewer
+        const notFinished = this.deps.review.takeNotFinished?.(step.result.task.id, review.headSha) ?? false;
+        if (ci || notFinished) step.result.review = { ...review, ci: { ...(ci ?? { runs: [] }), ...(notFinished ? { notFinished: true } : {}) } };
       }
       // Plan-Abgleich des Builds für den Reviewer (schon entschärft gespeichert), best effort
       if (review && this.deps.review?.planCheckFor) {
