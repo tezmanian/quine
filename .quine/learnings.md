@@ -105,6 +105,7 @@ Chat plugins must set replyTo/trigger refs to a message the server has actually 
 
 ### gating-needs-resolver
 - Rollen: planner, implementer, reviewer
+- Pfad: apps/server/**
 - Seit: 2026-12-16
 - Belege: E228, E230, E231
 
