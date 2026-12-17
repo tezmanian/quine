@@ -628,3 +628,83 @@ describe("run: Definitionen des Arbeitsbaums (Entscheidung 0049, Baustein A)", (
     expect(manifest.capabilities?.subagents).toBe(false);
   });
 });
+
+describe("run: Obergrenze der Subagents (Entscheidung 0049, Baustein B)", () => {
+  const use = (id: string) => JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id, name: "Agent", input: {} }] } });
+  const withSubagents = (max: number) => ({ ...task(), subagents: { max } }) as ReturnType<typeof task>;
+  const enabled = (over: { timeoutMs?: number } = {}) => new ClaudeCodeAdapter({ secrets: async () => TOKEN, subagentsEnabled: true, ...over });
+
+  it("ohne Freigabe: Hinweis „nicht unterstützt“, Argumente und Umgebung unverändert", async () => {
+    const ws = new FakeWorkspace();
+    plays(ws, "success-write-file");
+    const { adapter: a } = adapter();
+    const events = await collect(a.run(withSubagents(3), ws));
+    expect(events).toContainEqual({ type: "message", text: expect.stringContaining("Subagents: vom Plugin nicht unterstützt") });
+    expect(ws.claude!.cmd.slice(1)).toEqual(buildClaudeArgs({ runId: RUN_ID, mcpServers: {} }, mcpConfigJson({})));
+    expect(Object.keys(ws.claude!.opts.env!).filter((k) => k.includes("SUBAGENT") || k.includes("BG_WAIT"))).toEqual([]);
+    expect(ws.spawns.some((p) => p.opts.stdin?.includes("Quine subagent guard"))).toBe(false);
+  });
+
+  it("mit Freigabe: Hinweiszeile, Variablen, Hook in --settings, Agent/Task nie freigegeben", async () => {
+    const ws = new FakeWorkspace();
+    plays(ws, "success-write-file");
+    const events = await collect(enabled({ timeoutMs: 120_000 }).run(withSubagents(3), ws));
+    expect(events).toContainEqual({ type: "message", text: "Subagents: bis zu 3" });
+    expect(events.at(-1)).toMatchObject({ type: "done", ok: true });
+    const env = ws.claude!.opts.env!;
+    expect(env.CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS).toBe("3");
+    expect(env.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH).toBe("1");
+    expect(Number(env.CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS)).toBeLessThanOrEqual(120_000);
+    const args = ws.claude!.cmd;
+    expect(args.filter((x) => x === "--settings")).toHaveLength(1);
+    const settings = JSON.parse(args[args.indexOf("--settings") + 1]!) as { hooks: { PreToolUse: Array<{ matcher: string }> } };
+    expect(settings.hooks.PreToolUse[0]!.matcher).toBe("Agent|Task");
+    const tools = args[args.indexOf("--allowedTools") + 1]!.split(",");
+    expect(tools).not.toContain("Agent");
+    expect(tools).not.toContain("Task");
+    expect(ws.claude!.opts.timeoutMs).toBe(120_000);
+  });
+
+  it("Verstoß im Stream (mehr als max gleichzeitige Aufrufe): Prozess wird beendet, done ok=false, genau ein done", async () => {
+    const ws = new FakeWorkspace();
+    ws.spawnHandler = (proc) => {
+      if (proc.cmd[0] === "claude") proc.push(use("a"), use("b"), use("c"));
+    };
+    const events = await collect(enabled().run(withSubagents(2), ws));
+    expect(ws.claude!.killed).toBeGreaterThanOrEqual(1);
+    const dones = events.filter((e) => e.type === "done");
+    expect(dones).toHaveLength(1);
+    expect(dones[0]).toMatchObject({ ok: false, summary: expect.stringContaining("Subagents: Grenze verletzt") });
+  });
+
+  it("Ablehnungen des Hooks stehen im Live-Log, Token werden geschwärzt", async () => {
+    const ws = new FakeWorkspace();
+    plays(ws, "success-write-file");
+    const fake = ["sk", "ant", "oat01", "ABCDEFGHIJKL"].join("-");
+    const base = ws.execHandler;
+    ws.execHandler = (cmd) => (cmd[0] === "cat" ? { code: 0, stdout: `Subagents: limit of 2 reached ${fake}\n`, stderr: "" } : base(cmd));
+    const events = await collect(enabled().run(withSubagents(2), ws));
+    const line = events.find((e) => e.type === "message" && e.text.startsWith("Subagents: abgelehnt"));
+    expect(line).toBeDefined();
+    expect(JSON.stringify(line)).not.toContain(fake);
+    expect(events.at(-1)).toMatchObject({ type: "done", ok: true });
+  });
+
+  it("ungültige Grenze oder fehlgeschlagene Einrichtung: Lauf startet nicht (fail closed)", async () => {
+    const ws = new FakeWorkspace();
+    const bad = await collect(enabled().run(withSubagents(9), ws));
+    expect(bad.at(-1)).toMatchObject({ type: "done", ok: false });
+    expect(ws.claude).toBeUndefined();
+
+    const ws2 = new FakeWorkspace();
+    const orig = ws2.spawn.bind(ws2);
+    ws2.spawn = (cmd, opts) => {
+      const p = orig(cmd, opts) as ReturnType<FakeWorkspace["spawn"]> & { end: (c: number) => unknown };
+      if (cmd[0] === "sh" && cmd[3] === "sh") p.end(1);
+      return p;
+    };
+    const failed = await collect(enabled().run(withSubagents(2), ws2));
+    expect(failed.at(-1)).toMatchObject({ type: "done", ok: false, summary: expect.stringContaining("Zähler") });
+    expect(ws2.claude).toBeUndefined();
+  });
+});

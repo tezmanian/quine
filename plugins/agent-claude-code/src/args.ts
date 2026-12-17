@@ -1,5 +1,6 @@
 import type { AgentTask } from "@quine/plugin-sdk";
 import type { SkillArgs } from "./skills.js";
+import { SUBAGENT_MAX, SUBAGENT_MIN, isValidSubagentMax } from "./subagent-guard.js";
 import { BASE_ALLOWED_TOOLS, skillRule } from "./tools.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -82,7 +83,7 @@ export function allowedTools(servers: AgentTask["mcpServers"], skills: readonly 
  * Mit `skills` kommen `--disable-slash-commands` oder `--plugin-dir`/`--settings` vor `--allowedTools` dazu. Der Prompt kommt über stdin. `mcpConfig` ist der Pfad einer Datei im Container oder (ohne Server) ein JSON-Text.
  * Nie dabei: `--bare` (liest nur `ANTHROPIC_API_KEY`, kein Abo-Token) und `--dangerously-skip-permissions`.
  */
-export function buildClaudeArgs(task: Pick<AgentTask, "runId" | "mcpServers" | "model" | "effort">, mcpConfig: string, skills?: SkillArgs, readOnly?: Readonly<Record<string, readonly string[]>>): string[] {
+export function buildClaudeArgs(task: Pick<AgentTask, "runId" | "mcpServers" | "model" | "effort">, mcpConfig: string, skills?: SkillArgs, readOnly?: Readonly<Record<string, readonly string[]>>, extraSettings?: Record<string, unknown>): string[] {
   if (!isUuid(task.runId)) throw new ArgumentError("runId muss eine UUID sein (wird als --session-id benutzt)");
   const args = [
     "-p",
@@ -99,7 +100,7 @@ export function buildClaudeArgs(task: Pick<AgentTask, "runId" | "mcpServers" | "
     "project",
     "--permission-prompts",
     "none",
-    ...skillArgs(skills),
+    ...skillArgs(skills, mergeSettings(skills?.settings, extraSettings)),
     "--allowedTools",
     allowedTools(task.mcpServers, skills?.names, readOnly).join(","),
   ];
@@ -115,23 +116,49 @@ export function buildClaudeArgs(task: Pick<AgentTask, "runId" | "mcpServers" | "
 }
 
 /**
- * Argumente für die Skills (Entscheidung 0029, Baustein B): `--disable-slash-commands` schaltet alle Skills ab; sonst
- * `--plugin-dir` mit den erlaubten Skills und `--settings` (blendet die Skills des Arbeitsbaums und die mitgelieferten Skills von Claude Code aus).
- * Ohne Angabe nichts (wie bisher).
+ * Es gibt nur ein `--settings`: die Skill-Einstellungen (JSON-Text) und die Hook-Einstellung der Subagent-Gegenprüfung (Entscheidung 0049, Baustein B)
+ * werden zu einem JSON zusammengeführt. Ohne Zusatz bleibt der Skill-Text unverändert.
  */
-function skillArgs(skills: SkillArgs | undefined): string[] {
-  if (skills === undefined) return [];
-  if (skills.disable || skills.pluginDir === undefined) return ["--disable-slash-commands"];
-  return ["--plugin-dir", skills.pluginDir, ...(skills.settings === undefined ? [] : ["--settings", skills.settings])];
+function mergeSettings(skillSettings: string | undefined, extra: Record<string, unknown> | undefined): string | undefined {
+  if (extra === undefined) return skillSettings;
+  const base = skillSettings === undefined ? {} : (JSON.parse(skillSettings) as Record<string, unknown>);
+  return JSON.stringify({ ...base, ...extra });
 }
 
-/** Umgebung des Prozesses: Anmeldung, frisches Konfigurationsverzeichnis und zwei Schalter gegen unnötigen Netzverkehr. */
-export function buildEnv(token: string, configDir: string): Record<string, string> {
-  return {
+/**
+ * Argumente für die Skills (Entscheidung 0029, Baustein B): `--disable-slash-commands` schaltet alle Skills ab; sonst
+ * `--plugin-dir` mit den erlaubten Skills; dazu das eine `--settings` (blendet die Skills des Arbeitsbaums und die mitgelieferten Skills von Claude Code aus,
+ * ggf. mit den Hooks der Subagent-Gegenprüfung). Ohne Angabe nichts (wie bisher).
+ */
+function skillArgs(skills: SkillArgs | undefined, settings: string | undefined): string[] {
+  const settingsArgs = settings === undefined ? [] : ["--settings", settings];
+  if (skills === undefined) return settingsArgs;
+  if (skills.disable || skills.pluginDir === undefined) return ["--disable-slash-commands", ...settingsArgs];
+  return ["--plugin-dir", skills.pluginDir, ...settingsArgs];
+}
+
+/** Längste Hintergrund-Wartezeit von `claude -p` (10 Minuten, Nachtrag der Entscheidung 0049) */
+export const BG_WAIT_MAX_MS = 600_000;
+
+/**
+ * Umgebung des Prozesses: Anmeldung, frisches Konfigurationsverzeichnis und zwei Schalter gegen unnötigen Netzverkehr.
+ * Mit `subagents` (Entscheidung 0049, Baustein B) kommen dazu: `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` (`max`, ganze Zahl 1–8), `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1`
+ * und `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` = kleiner von 10 Minuten und der verbleibenden Zeitgrenze (`bgWaitMs`): `claude -p` wartet auf Hintergrund-Subagents,
+ * diese Wartezeit darf die Zeitgrenze des Laufs nie überschreiten (die Grenze selbst erzwingt `ws.spawn` für den ganzen Prozess).
+ */
+export function buildEnv(token: string, configDir: string, subagents?: { max: number; bgWaitMs: number }): Record<string, string> {
+  const env: Record<string, string> = {
     CLAUDE_CODE_OAUTH_TOKEN: token,
     CLAUDE_CONFIG_DIR: configDir,
     // Die Sandbox hat kein Netz außer der Allowlist: keine Selbstaktualisierung, keine Telemetrie.
     DISABLE_AUTOUPDATER: "1",
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
   };
+  if (subagents === undefined) return env;
+  if (!isValidSubagentMax(subagents.max)) throw new ArgumentError(`Subagent-Grenze muss eine ganze Zahl von ${SUBAGENT_MIN} bis ${SUBAGENT_MAX} sein`);
+  if (!Number.isFinite(subagents.bgWaitMs)) throw new ArgumentError("Hintergrund-Wartezeit ungültig");
+  env.CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS = String(subagents.max);
+  env.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH = "1";
+  env.CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS = String(Math.max(0, Math.min(BG_WAIT_MAX_MS, Math.floor(subagents.bgWaitMs))));
+  return env;
 }

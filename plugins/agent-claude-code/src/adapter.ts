@@ -3,6 +3,7 @@ import { hideWorktreeAgents, restoreWorktreeAgents, type HiddenAgents, type Rest
 import { ArgumentError, READ_TOOLS_MARKER, buildClaudeArgs, buildEnv, isUuid, mcpConfigJson } from "./args.js";
 import { probeMcpTools, type McpProbeResult } from "./mcp-probe.js";
 import { prepareSkills } from "./skills.js";
+import { SubagentStreamMonitor, isValidSubagentMax, prepareSubagentGuard, readGuardViolations, type SubagentGuard } from "./subagent-guard.js";
 import { StreamTranslator } from "./translate.js";
 
 export const TOKEN_SECRET = "CLAUDE_CODE_OAUTH_TOKEN";
@@ -15,6 +16,11 @@ interface TaskCredentials {
 export const DEFAULT_TIMEOUT_MS = 4 * 60 * 60_000;
 /** Version der CLI im Image der Sandbox (`ARG CLAUDE_CODE_VERSION` im Dockerfile von plugins/sandbox-docker). */
 export const DEFAULT_IMAGE_VERSION = "2.1.330";
+/**
+ * Gibt den Mechanismus der Subagent-Obergrenze frei (Entscheidung 0049, Baustein B). Bleibt `false`, solange `capabilities.subagents` `false` ist:
+ * Bausteine A–C sind nicht mit echter CLI belegt, die Freigabe kommt erst mit Baustein E. Dann gilt der Hinweis „vom Plugin nicht unterstützt“.
+ */
+export const SUBAGENTS_ENABLED = false;
 
 export interface ClaudeCodeDeps {
   /** `PluginContext.secrets`: liefert nur freigegebene Secrets */
@@ -24,6 +30,8 @@ export interface ClaudeCodeDeps {
   timeoutMs?: number | undefined;
   /** Version von `claude` im Sandbox-Image (Konfiguration `imageVersion`), Standard 2.1.330 */
   imageVersion?: string | undefined;
+  /** Nur für Tests: überschreibt `SUBAGENTS_ENABLED` */
+  subagentsEnabled?: boolean | undefined;
 }
 
 interface RunEntry {
@@ -83,6 +91,9 @@ export class ClaudeCodeAdapter implements AgentAdapter {
     let configDir: string | undefined;
     let proc: SpawnedProcess | undefined;
     let hidden: HiddenAgents | undefined;
+    const startedAt = Date.now();
+    /** `done`-Ereignisse des Streams, die mit Zähler erst nach den Ablehnungen des Hooks folgen */
+    const heldDone: AgentEvent[] = [];
     const failed = (summary: string): AgentEvent => ({ type: "done", ok: false, summary: redact(summary) });
 
     try {
@@ -126,33 +137,67 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       }
       if (entry.cancelled) return void (yield failed("Lauf abgebrochen"));
 
-      // Subagents (Entscheidung 0036 E, 0049): bleiben gesperrt. Die Definitionen des Arbeitsbaums sind seit Baustein A ausgeblendet (oben),
-      // der Nachweis über `init.agents` und die Sperre `Agent(<name>)` steht aber noch aus (VERIFIED.md); bis A–C gemergt und belegt sind, gibt das
-      // Plugin `Task`/`Agent` nie frei (`capabilities.subagents` = false). Das Feld `AgentTask.subagents` des Workers wird bewusst nicht ausgewertet.
-      if ((task as AgentTask & { subagents?: unknown }).subagents !== undefined) yield { type: "message", text: "Subagents: vom Plugin nicht unterstützt, das Werkzeug bleibt gesperrt" };
-      const args = buildClaudeArgs(task, mcpConfig, skills.args, readOnly);
+      // Subagents (Entscheidung 0036 E, 0049): Das Werkzeug bleibt in --allowedTools gesperrt (Freigabe erst Baustein E). Der Mechanismus der Obergrenze
+      // (Baustein B: Umgebungsvariablen, Hook mit Zähler, Stream-Prüfung) greift nur, wenn das Plugin ihn freigibt und der Worker `subagents` setzt.
+      const requested = (task as AgentTask & { subagents?: { max?: unknown } }).subagents;
+      let guard: SubagentGuard | undefined;
+      let monitor: SubagentStreamMonitor | undefined;
+      let subagentEnv: { max: number; bgWaitMs: number } | undefined;
+      if (requested !== undefined) {
+        if (!(this.deps.subagentsEnabled ?? SUBAGENTS_ENABLED)) {
+          yield { type: "message", text: "Subagents: vom Plugin nicht unterstützt, das Werkzeug bleibt gesperrt" };
+        } else {
+          const max = requested.max;
+          if (!isValidSubagentMax(max)) return void (yield failed("Subagents: Grenze muss eine ganze Zahl von 1 bis 8 sein"));
+          yield { type: "message", text: `Subagents: bis zu ${max}` };
+          try {
+            guard = await prepareSubagentGuard(ws, configDir, max);
+          } catch (error) {
+            return void (yield failed(`Subagents: Zähler konnte nicht eingerichtet werden, der Lauf startet nicht (${error instanceof Error ? error.message : String(error)})`));
+          }
+          monitor = new SubagentStreamMonitor(max);
+          // Die Wartezeit auf Hintergrund-Subagents ist durch die verbleibende Zeitgrenze begrenzt; ws.spawn beendet den ganzen Prozess bei Ablauf.
+          subagentEnv = { max, bgWaitMs: this.timeoutMs - (Date.now() - startedAt) };
+        }
+      }
+      const args = buildClaudeArgs(task, mcpConfig, skills.args, readOnly, guard?.settings);
       this.log.info("Claude-Code-Lauf startet", { runId: task.runId, phase: task.phase, mcpServers: servers, model: task.model, effort: task.effort, skills: task.skills?.mode, skillNames: skills.args?.names?.length });
-      proc = ws.spawn(["claude", ...args], { env: buildEnv(token, configDir), stdin: task.prompt, timeoutMs: this.timeoutMs });
+      proc = ws.spawn(["claude", ...args], { env: buildEnv(token, configDir, subagentEnv), stdin: task.prompt, timeoutMs: this.timeoutMs });
       entry.proc = proc;
 
       let initLogged = false;
+      let violation: string | undefined;
       for await (const line of proc.lines) {
-        for (const event of translator.feed(line)) yield event;
+        violation = monitor?.feed(line);
+        if (violation !== undefined) break;
+        for (const event of translator.feed(line)) {
+          // Mit Zähler stehen die Ablehnungen des Hooks vor dem `done` (es bleibt das letzte Ereignis)
+          if (guard !== undefined && event.type === "done") heldDone.push(event);
+          else yield event;
+        }
         if (!initLogged && translator.version !== undefined) {
           initLogged = true;
           this.log.info("claude gestartet", { runId: task.runId, version: translator.version, model: translator.model });
         }
       }
+      if (violation !== undefined) {
+        // Die CLI hat die Grenze nicht eingehalten: Prozess (samt Hintergrund-Subagents) beenden, nie stilles Weiterlaufen
+        await proc.kill().catch(() => undefined);
+        this.log.warn("Subagent-Grenze verletzt, Lauf abgebrochen", { runId: task.runId, violation });
+      }
       const { code } = await proc.wait();
-      const finish = translator.finish({ exitCode: code, stderr: redact(proc.stderr()), cancelled: entry.cancelled });
+      if (guard !== undefined) for (const line of await readGuardViolations(ws, guard)) yield { type: "message", text: `Subagents: abgelehnt: ${redact(line)}` };
+      const finish = violation !== undefined ? [failed(`Subagents: Grenze verletzt, Lauf abgebrochen (${violation})`)] : translator.finish({ exitCode: code, stderr: redact(proc.stderr()), cancelled: entry.cancelled });
       // Zurücklegen vor dem `done`, damit der Worker nie einen Arbeitsbaum ohne Definitionen sieht; Änderungen des Agenten dort stehen im Live-Log
       const restored = await this.restoreAgents(ws, hidden);
       if (restored?.discarded) yield { type: "message", text: AGENTS_DISCARDED_NOTE };
+      if (violation === undefined) for (const event of heldDone) yield event;
       for (const event of finish) yield event;
     } catch (error) {
       const message = error instanceof ArgumentError || error instanceof Error ? error.message : String(error);
       this.log.warn("Claude-Code-Lauf fehlgeschlagen", { runId: task.runId, message: redact(message) });
       if (!translator.finished) yield failed(`Fehler beim Start oder Lauf: ${message}`);
+      else for (const event of heldDone.splice(0)) yield event;
     } finally {
       this.runs.delete(task.runId);
       // Ein Verbraucher, der früher aufhört, lässt den Prozess nicht weiterlaufen.
