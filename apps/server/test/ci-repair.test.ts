@@ -1430,3 +1430,114 @@ describe("Zähler je Art, Erstattung und offene Befunde (fix.reviewFirst)", () =
     expect(parsed.refundedHeads).toEqual([]);
   });
 });
+
+describe("review.waitForCi: CI-Stand an den Review-Agenten und Sperre des Review-Jobs", () => {
+  const HEAD = "a".repeat(40);
+  const T0 = Date.parse("2026-12-08T10:00:00Z");
+
+  async function waiting(mode: "done" | "green", extra: Record<string, unknown> = {}) {
+    const clock = { ms: T0 };
+    const h = await setup({ scmWithChecks: true, now: () => new Date(clock.ms) });
+    const { t, pr } = await inReview(h, {}, { "review.agent": "advise", "review.waitForCi": mode, ...extra });
+    return { h, t, pr, clock };
+  }
+  const claimReview = (h: Harness) => h.claim({ kinds: ["review"] });
+
+  it("done: kein Review-Job bei laufender CI, Job mit Ergebnis (auch rot) sobald fertig", async () => {
+    const { h, pr } = await waiting("done");
+    checks(h, pr, HEAD, [run(1, "build", "success"), run(2, "e2e")]);
+    await poll(h);
+    expect(await claimReview(h)).toBeUndefined();
+    checks(h, pr, HEAD, [run(1, "build", "success"), run(2, "e2e", "failure")]);
+    await poll(h);
+    const claim = await claimReview(h);
+    expect(claim?.review?.headSha).toBe(HEAD);
+    expect(claim?.review?.ci?.notFinished).toBeUndefined();
+  });
+
+  it("Zeitgrenze: nach review.waitForCiMinutes läuft das Review mit ci.notFinished", async () => {
+    const { h, pr, clock } = await waiting("done", { "review.waitForCiMinutes": 15 });
+    checks(h, pr, HEAD, [run(1, "build")]);
+    await poll(h);
+    clock.ms = T0 + 14 * 60_000;
+    expect(await claimReview(h)).toBeUndefined();
+    clock.ms = T0 + 15 * 60_000;
+    const claim = await claimReview(h);
+    expect(claim?.review?.headSha).toBe(HEAD);
+    expect(claim?.review?.ci?.notFinished).toBe(true);
+  });
+
+  it("green: rote CI sperrt das Review, die Reparatur kommt zuerst", async () => {
+    const { h, pr } = await waiting("green");
+    checks(h, pr, HEAD, [run(1, "build", "failure")]);
+    await poll(h);
+    expect(await claimReview(h)).toBeUndefined();
+    expect((await h.quine.ci.taskState((await h.quine.storage.tasks.list({}))[0]!.id))?.handledCommits[HEAD]?.state).toBe("rerun-requested"); // die CI wird zuerst neu gestartet, dann repariert
+  });
+
+  it("green: ci.maxFixAttempts=0 (keine Reparatur) löst die Sperre bei roter CI", async () => {
+    const { h, pr } = await waiting("green", { "ci.maxFixAttempts": 0 });
+    checks(h, pr, HEAD, [run(1, "build", "failure")]);
+    await poll(h);
+    expect((await claimReview(h))?.review?.headSha).toBe(HEAD);
+  });
+
+  it("keine Checks: das Review wartet nur die Schonfrist von 2 Minuten", async () => {
+    const { h, pr, clock } = await waiting("done");
+    checks(h, pr, HEAD, []);
+    await poll(h);
+    expect(await claimReview(h)).toBeUndefined();
+    clock.ms = T0 + 2 * 60_000;
+    expect((await claimReview(h))?.review?.headSha).toBe(HEAD);
+  });
+
+  it("repairExpected: je Auflöser (nicht in-review, Versuche, fix.maxRuns, kommentiert/cleared, rerun-foreign, ohne Änderung)", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { p, t } = await inReview(h);
+    const ci = h.quine.ci;
+    const task = { id: t.id, projectId: p.id, status: "in-review" } as never;
+    const set = (fn: (s: NonNullable<Awaited<ReturnType<typeof ci.taskState>>>) => void) => ci.updateTask(t.id, fn);
+    expect(await ci.repairExpected(task, SHA1)).toBe(true);
+    expect(await ci.repairExpected({ ...(task as object), status: "done" } as never, SHA1)).toBe(false);
+    for (const state of ["commented", "cleared", "rerun-foreign"] as const) {
+      await set((s) => void (s.handledCommits[SHA1] = { state }));
+      expect(await ci.repairExpected(task, SHA1)).toBe(false);
+    }
+    await set((s) => void (s.handledCommits[SHA1] = { state: "repaired", noChange: true }));
+    expect(await ci.repairExpected(task, SHA1)).toBe(false);
+    await set((s) => void delete s.handledCommits[SHA1]);
+    await set((s) => void (s.fixAttempts = 2));
+    expect(await ci.repairExpected(task, SHA1)).toBe(false);
+    await set((s) => void (s.fixAttempts = 0));
+    await set((s) => void (s.fixRuns = 6));
+    expect(await ci.repairExpected(task, SHA1)).toBe(false);
+    await set((s) => void (s.fixRuns = 0));
+    await setMax(h, p.id, 0);
+    expect(await ci.repairExpected(task, SHA1)).toBe(false);
+  });
+
+  it("evaluate meldet none, running und done (mit roten Namen), je repoId; der Ablauf bleibt unverändert", async () => {
+    const h = await setup({ scmWithChecks: true });
+    const { t, pr } = await inReview(h);
+    const noted: unknown[][] = [];
+    const ci = new CiRepair({ uow: h.quine.uow, workflow: h.quine.workflow, settings: h.quine.settings, trackers: new TrackerRegistry(h.quine.host), dataDir: h.dataDir, now: () => new Date(), log: silentLogger });
+    ci.setReview({ noteCi: (...args: unknown[]) => void noted.push(args) } as never);
+    const task = (await h.quine.storage.tasks.get(t.id))!;
+    const project = (await h.quine.storage.projects.get(task.projectId))!;
+    const entry = h.quine.pullRequests["deps"].scm.get(project.scmPlugin)!;
+    checks(h, pr, SHA1, []);
+    await ci.evaluate(task, project, entry, { number: pr, url: "x" });
+    checks(h, pr, SHA1, [run(1, "build", "success"), run(2, "e2e")]);
+    await ci.evaluate(task, project, entry, { number: pr, url: "x" }, undefined, "web");
+    checks(h, pr, SHA1, [run(1, "build", "success"), run(2, "e2e", "success")]);
+    await ci.evaluate(task, project, entry, { number: pr, url: "x" }, undefined, "web");
+    checks(h, pr, SHA1, [run(1, "build", "failure")]);
+    await ci.evaluate(task, project, entry, { number: pr, url: "x" });
+    expect(noted).toEqual([
+      [t.id, SHA1, undefined, "none", []],
+      [t.id, SHA1, "web", "running", []],
+      [t.id, SHA1, "web", "done", []],
+      [t.id, SHA1, undefined, "done", ["build"]],
+    ]);
+  });
+});

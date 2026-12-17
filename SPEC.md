@@ -47,6 +47,7 @@ Die Spezifikation steht nach Themen in `docs/spec/`, eine Datei je Thema.
 - [Qualitäts-Scorecard je Projekt (Prüfungen vor dem Merge, Gesundheitswert)](docs/spec/qualitaets-scorecard-je-projekt.md)
 - [Repos und PR-Gruppe in der Web-UI (Entscheidung 0039, Baustein C)](docs/spec/repos-und-pr-gruppe-in-der-web-ui.md)
 - [Review in Quine: Reiter „Änderungen“](docs/spec/review-in-quine-reiter-aenderungen.md)
+- [Review erst nach fertiger CI (`review.waitForCi`)](docs/spec/review-nach-ci.md)
 - [Skills aus dem Repo](docs/spec/skills-aus-dem-repo.md)
 - [Startseite „Cockpit“](docs/spec/startseite-cockpit.md)
 - [Tests in der Sandbox (`/tmp` mit exec)](docs/spec/tests-in-der-sandbox.md)

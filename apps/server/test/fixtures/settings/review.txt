@@ -6,3 +6,5 @@ review.fixRounds
 review.runTests
 review.testCommand
 review.testTimeoutMinutes
+review.waitForCi
+review.waitForCiMinutes

@@ -724,7 +724,7 @@ export class JobRun {
   }
 
   /** `claim.review` mit der Vorschau für den Prompt (ohne Vorschau unverändert) */
-  private reviewForPrompt(): { base: string; headSha: string; delta?: ReviewDeltaInfo | undefined; ci?: { runs: { name: string; status: string; conclusion?: string }[] } | undefined; preview?: ReviewPreviewInfo; planCheck?: ReviewPlanCheckInfo | undefined } | undefined {
+  private reviewForPrompt(): { base: string; headSha: string; delta?: ReviewDeltaInfo | undefined; ci?: { runs: { name: string; status: string; conclusion?: string }[]; notFinished?: boolean } | undefined; preview?: ReviewPreviewInfo; planCheck?: ReviewPlanCheckInfo | undefined } | undefined {
     const review = this.result.claim.review;
     if (!review) return undefined;
     const { preview: _drop, ...rest } = review;
