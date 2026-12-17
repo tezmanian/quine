@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { ChecksRun } from "../src/checks.js";
-import { DEFAULT_QUALITY, countWarnings, docsFacts, findFiles, parseAudit, parseCoverageSummary, parseLcov, parseQuality, runScorecard, type QualitySettings } from "../src/scorecard.js";
+import { DEFAULT_QUALITY, countWarnings, docsFacts, findFiles, parseCoverageSummary, parseLcov, parseQuality, runScorecard, type QualitySettings } from "../src/scorecard.js";
 
 const put = (root: string, rel: string, data: string): void => {
   mkdirSync(dirname(join(root, rel)), { recursive: true });
@@ -28,15 +28,6 @@ describe("Parser", () => {
     expect(countWarnings("alles gut")).toBe(0);
   });
 
-  it("Audit-JSON: pnpm- und npm-Format auf Paket:Advisory:Schwere reduziert", () => {
-    const pnpm = JSON.stringify({ advisories: { "1": { id: 1, github_advisory_id: "GHSA-aaaa", module_name: "lodash", severity: "high" } } });
-    expect(parseAudit(pnpm)).toEqual(["lodash:GHSA-aaaa:high"]);
-    const npm = JSON.stringify({ vulnerabilities: { semver: { severity: "moderate", via: [{ source: 1098, name: "semver", severity: "moderate" }, "andere"] } } });
-    expect(parseAudit(`vorspann ${npm}`)).toEqual(["semver:1098:moderate"]);
-    expect(parseAudit("kein json")).toBeUndefined();
-    expect(parseAudit(JSON.stringify({ error: { code: "ENOTFOUND" } }))).toBeUndefined();
-  });
-
   it("Doku-Heuristik: Pakete aus apps/ und packages/, SPEC/ARCHITECTURE", () => {
     expect(docsFacts(["apps/web/a.ts", "packages/core/b.ts", "README.md"])).toEqual({ packages: ["apps/web", "packages/core"], docsTouched: false, surface: [] });
     expect(docsFacts(["apps/web/a.ts", "SPEC.md"]).docsTouched).toBe(true);
@@ -56,6 +47,11 @@ describe("Parser", () => {
   it("parseQuality: Standard aus; ungültige Muster fail closed", () => {
     expect(parseQuality({}).enabled).toBe(false);
     expect(parseQuality({ "quality.scorecard": true, "quality.timeoutMinutes": 3 })).toMatchObject({ enabled: true, timeoutMs: 180_000, auditCommand: "pnpm audit --prod --json" });
+    expect(parseQuality({})).toMatchObject({ auditFormat: "npm-audit" });
+    expect(parseQuality({ "quality.audit.format": "osv" })).toMatchObject({ auditFormat: "osv" });
+    expect(parseQuality({ "quality.audit.format": "composer-audit" }).auditFormat).toBe("composer-audit");
+    expect(parseQuality({ "quality.audit.format": "yarn" }).auditFormat).toBe("npm-audit");
+    expect(parseQuality({ "quality.audit.format": 5 }).auditFormat).toBe("npm-audit");
     expect(parseQuality({ "quality.bundle.paths": "../x/**" })).toMatchObject({ bundleGlobs: [], bundleError: expect.stringContaining("quality.bundle.paths") });
   });
 });
@@ -103,15 +99,32 @@ describe("runScorecard", () => {
     expect(byId(bad, "bundle")).toMatchObject({ state: "error" });
   });
 
-  it("Audit: Befunde reduziert; kein JSON = error; Registry nicht erreichbar = übersprungen", async () => {
+  it("Audit: meldet die Rohausgabe samt Format und Code, wertet nichts aus; Registry nicht erreichbar = übersprungen", async () => {
     const dir = clone();
     const json = JSON.stringify({ advisories: { "7": { id: 7, module_name: "x", severity: "low" } } });
-    const ok = await runScorecard({ settings: on(), run: async (c) => (c.includes("audit") ? result({ ok: false, code: 1, tail: json }) : result()), dir });
-    expect(byId(ok, "audit")).toMatchObject({ state: "ok", value: 1, items: ["x:7:low"] });
+    const ok = await runScorecard({ settings: on({ auditFormat: "osv" }), run: async (c) => (c.includes("audit") ? result({ ok: false, code: 1, tail: `${json}\n--- stderr ---\nwarn` }) : result()), dir });
+    expect(byId(ok, "audit")).toEqual({ id: "audit", state: "ok", format: "osv", code: 1, output: json });
+    // auch Unlesbares geht roh weiter: der Server entscheidet (nie „0 Befunde“)
     const bad = await runScorecard({ settings: on(), run: async (c) => (c.includes("audit") ? result({ tail: "huch" }) : result()), dir });
-    expect(byId(bad, "audit")).toMatchObject({ state: "error" });
+    expect(byId(bad, "audit")).toMatchObject({ state: "ok", output: "huch", format: "npm-audit" });
     const net = await runScorecard({ settings: on(), run: async (c) => (c.includes("audit") ? result({ ok: false, code: 1, tail: "ENOTFOUND registry.npmjs.org", registryUnreachable: true }) : result()), dir });
-    expect(byId(net, "audit")).toMatchObject({ state: "skipped" });
+    expect(byId(net, "audit")).toMatchObject({ state: "skipped", detail: "Registry nicht erreichbar" });
+    expect(byId(net, "audit")?.output).toBeUndefined();
+    // gültiger Bericht, Warnung zur Registry nur in stderr: kein Netzfehler
+    const warn = await runScorecard({ settings: on(), run: async (c) => (c.includes("audit") ? result({ ok: false, code: 1, tail: `${json}\n--- stderr ---\nETIMEDOUT registry.npmjs.org`, registryUnreachable: true }) : result()), dir });
+    expect(byId(warn, "audit")).toMatchObject({ state: "ok", output: json });
+  });
+
+  it("Audit: abgeschnittene oder zu lange Ausgabe wird als abgeschnitten gemeldet, Zeitgrenze und Absturz sind error", async () => {
+    const dir = clone();
+    const cut = await runScorecard({ settings: on(), run: async (c) => (c.includes("audit") ? result({ tail: '"x": 1}', truncated: true }) : result()), dir });
+    expect(byId(cut, "audit")).toMatchObject({ state: "ok", truncated: true });
+    const huge = await runScorecard({ settings: on(), run: async (c) => (c.includes("audit") ? result({ tail: "x".repeat(95_000) }) : result()), dir });
+    expect(byId(huge, "audit")).toMatchObject({ state: "ok", truncated: true, output: "" });
+    const slow = await runScorecard({ settings: on(), run: async (c) => (c.includes("audit") ? result({ ok: false, code: 124, timedOut: true }) : result()), dir });
+    expect(byId(slow, "audit")).toMatchObject({ state: "error" });
+    const crash = await runScorecard({ settings: on(), run: async (c) => { if (c.includes("audit")) throw new Error("weg"); return result(); }, dir });
+    expect(byId(crash, "audit")).toMatchObject({ state: "error" });
   });
 
   it("Doku: geänderte Dateien aus git", async () => {

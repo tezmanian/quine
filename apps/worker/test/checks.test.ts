@@ -98,6 +98,8 @@ describe("runChecks", () => {
     const big = await runChecks(fakeWs({ lines: Array.from({ length: 5000 }, (_, i) => `zeile ${i} ${"y".repeat(50)}`), code: 1 }).ws, CMD, 1000, () => undefined);
     expect(big.tail.length).toBeLessThanOrEqual(TAIL_CHARS);
     expect(big.tail).toContain("zeile 4999");
+    expect(big.truncated).toBe(true);
+    expect(r.truncated).toBe(false);
     expect(looksLikeRegistryFailure("alles gut")).toBe(false);
   });
 });
