@@ -316,7 +316,8 @@ export function hasUsage(agent: Pick<AgentView, "usage">): boolean {
 }
 
 /** Alte Einstellungen, die der Reiter „Agenten“ ersetzt (Modell, Aufwand, Prompt und Skills je Rolle); `skills.paths` bleibt */
-export const LEGACY_AGENT_SETTING = /^(agent\.(model|effort)\.|prompts\.|skills\.(?!paths$))/;
+// `skills.<rolle>.invoke` bleibt sichtbar: Der ausdrückliche Aufruf hat im Agentenprofil kein Gegenstück (dort nur der Hinweis `invokeSkills`).
+export const LEGACY_AGENT_SETTING = /^(agent\.(model|effort)\.|prompts\.|skills\.(?!paths$|[a-z-]+\.invoke$))/;
 
 export const isLegacyAgentSetting = (key: string): boolean => LEGACY_AGENT_SETTING.test(key);
 
