@@ -137,7 +137,11 @@ export function applyChanges(existing: readonly LearningRule[], changes: Learnin
   return [...kept, ...incoming].map((r) => ({ ...r, text: cleanRuleText(r.text) }));
 }
 
-/** Glob (`*` ohne `/`, `**` mit, `?`), mehrere durch Komma getrennt; Treffer auf den ganzen Pfad. */
+/**
+ * Glob (`*` ohne `/`, `**` mit, `?`), mehrere durch Komma getrennt; Treffer auf den ganzen Pfad. Klammern (`{a,b}`) und `[...]` gelten
+ * wörtlich: Das ist die einzige Quelle der unterstützten Syntax. Der Server (`normalizeGlob`, `violatesSafety`) schreibt Klammern
+ * beim Übernehmen in die Kommaliste um oder lehnt den Pfad ab.
+ */
 export function globMatches(glob: string, path: string): boolean {
   const p = path.replaceAll("\\", "/").replace(/^\.\//, "");
   return glob.split(",").map((g) => g.trim()).filter((g) => g !== "").some((g) => {

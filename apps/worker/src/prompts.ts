@@ -1699,6 +1699,7 @@ export function learnerPrompt(
     "  ]",
     "}",
     '"glob" and "replaces" may be omitted, as may "matches" and "remove" (leave empty if nothing applies). "since" is today\'s date. If there is nothing recurring, write { "rules": [] }.',
+    '"glob" supports only `*` (not across `/`), `**`, `?` and a comma-separated list of areas. Never use `{}` or `[]`; write several areas as a comma list, e.g. "apps/worker/**, plugins/agent-*/**".',
     "Then answer with a single sentence.",
   ].join("\n");
 }
