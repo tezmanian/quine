@@ -744,6 +744,44 @@
       "label": "Höchstes Zeitlimit je Automatisierung",
       "description": "Obergrenze in Minuten für den Befehl einer Automatisierung; ein höheres Zeitlimit der Automatisierung wird darauf gekürzt. Nach dem Limit gilt der Lauf als nicht ausgeführt."
     },
+    "automations_audit_createTickets": {
+      "label": "Tickets aus Audit-Befunden anlegen",
+      "description": "An: Ein erfolgreicher Lauf einer Audit-Automatisierung legt für neue Befunde Tickets an, kommentiert bekannte Tickets bei neuen Angaben und meldet im Ticket, wenn ein Befund nicht mehr gefunden wird (nur wenn auch automations.enabled an ist und der Tracker das Anlegen anbietet). Aus (Standard): Die Befunde stehen nur im Lauf-Protokoll; so zeigt ein erster Lauf, was Tickets bekämen."
+    },
+    "automations_audit_minSeverity": {
+      "label": "Mindest-Schweregrad für Tickets",
+      "description": "Nur Befunde ab diesem Schweregrad bekommen ein Ticket (Standard: Hoch). Die übrigen stehen im Lauf-Protokoll.",
+      "options": {
+        "low": "Niedrig",
+        "moderate": "Mittel",
+        "high": "Hoch",
+        "critical": "Kritisch"
+      }
+    },
+    "automations_audit_maxNewTickets": {
+      "label": "Neue Tickets je Lauf (Obergrenze)",
+      "description": "Höchstzahl neuer Tickets je Lauf (bei Ticket je Befund). Der Rest steht im Lauf-Protokoll, ein Hinweis-Kommentar am ersten angelegten Ticket nennt ihn; beim nächsten Lauf kommen weitere dazu."
+    },
+    "automations_audit_grouping": {
+      "label": "Tickets je Befund oder je Lauf",
+      "description": "Ein Ticket je Befund (Standard): Duplikate und Erledigung bleiben einfach. Ein Sammelticket je Lauf hilft bei sehr vielen Befunden (höchstens 50 Befunde im Ticket).",
+      "options": {
+        "finding": "Ein Ticket je Befund",
+        "run": "Ein Sammelticket je Lauf"
+      }
+    },
+    "automations_audit_labels": {
+      "label": "Labels der Audit-Tickets",
+      "description": "Kommagetrennte Labels, die jedes erzeugte Ticket bekommt (höchstens 20, je 50 Zeichen). Labels mit dem Anfang quine: setzt nur Quine selbst. Leer (Standard): keine."
+    },
+    "automations_audit_milestone": {
+      "label": "Meilenstein der Audit-Tickets",
+      "description": "Titel oder Nummer des Meilensteins, dem die erzeugten Tickets zugeordnet werden. Leer (Standard): keiner."
+    },
+    "automations_audit_quineLabel": {
+      "label": "Label der Ticket-Annahme an Audit-Tickets",
+      "description": "An: Erzeugte Tickets bekommen das Label der Ticket-Annahme des Projekts (quine), und Quine nimmt sie selbst auf. Aus (Standard): Ein Mensch entscheidet, welches Ticket Quine bearbeitet."
+    },
     "mcp_enabled": {
       "label": "MCP-Zugang einschalten",
       "description": "An: Der Server beantwortet MCP-Anfragen unter /mcp (nur auf dem Port QUINE_MCP_PORT), mit persönlichen API-Tokens und den Rechten des Benutzers. Aus (Standard): /mcp antwortet mit 404."

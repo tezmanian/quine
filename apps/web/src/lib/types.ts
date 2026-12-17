@@ -411,6 +411,7 @@ export interface StringSettingDef extends SettingDefBase {
     | "glob-list"
     | "host-list"
     | "https-url"
+    | "label-list"
     | "liquid-template"
     | "model-name"
     | "path-list"

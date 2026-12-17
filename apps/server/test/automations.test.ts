@@ -28,7 +28,7 @@ afterEach(() => {
 
 const PROJECT = "p1";
 
-function make(over: { enabled?: boolean; cap?: number } = {}) {
+function make(over: { enabled?: boolean; cap?: number; tickets?: { apply: (input: never) => Promise<unknown>; forget: (p: string, a: string) => Promise<void> } } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "quine-automations-"));
   dirs.push(dir);
   const clock = { t: Date.parse("2026-12-16T10:00:00Z") };
@@ -45,6 +45,7 @@ function make(over: { enabled?: boolean; cap?: number } = {}) {
     redact,
     now: () => new Date(clock.t),
     log: silent,
+    ...(over.tickets ? { tickets: over.tickets, auditSettings: () => ({ createTickets: true, minSeverity: "high", maxNewTickets: 5, grouping: "finding", labels: [], milestone: "", quineLabel: false }) } : {}),
   };
   const service = new Automations(deps as never);
   return { dir, clock, flags, audits, store, service, deps };
@@ -131,10 +132,10 @@ describe("Speicher", () => {
 });
 
 describe("Auswertung (Registry) und Kürzung", () => {
-  const evaluate = (r: Record<string, unknown>) => AUTOMATION_TYPES["audit"]!.evaluate(rawResultSchema.parse(r), { redact });
+  const evaluate = (r: Record<string, unknown>) => AUTOMATION_TYPES["audit"]!.evaluate(rawResultSchema.parse(r), { redact, format: "npm-audit" });
 
   it("Exit-Code ≠ 0 mit Ausgabe ist normal; ohne Ausgabe ein Fehler; Zeitlimit und Netz sind nicht ausgeführt, nie ok", () => {
-    expect(evaluate(raw({ exitCode: 1, output: '{"vulnerabilities":3}' })).status).toBe("ok");
+    expect(evaluate(raw({ exitCode: 1, output: '{"vulnerabilities":{}}' })).status).toBe("ok");
     expect(evaluate(raw({ exitCode: 2, output: "" }))).toMatchObject({ status: "error" });
     expect(evaluate(raw({ exitCode: null, hints: ["timeout"], output: "teilweise" }))).toMatchObject({ status: "not-run", reason: expect.stringContaining("Zeitlimit") });
     expect(evaluate(raw({ exitCode: 1, hints: ["network"] }))).toMatchObject({ status: "not-run", reason: expect.stringContaining("Netz") });
@@ -212,5 +213,125 @@ describe("Ergebnis annehmen", () => {
     t.clock.t += RETRY_DELAY_MS * 10;
     expect(await t.service.next(PROJECT), "abgearbeitet, kein Endlos-Wiederholen").toBeUndefined();
     expect((await t.service.runs(PROJECT, a.id)).map((r) => r.status)).toEqual(["not-run", "not-run", "not-run"]);
+  });
+});
+
+describe("Typ audit: Befunde und Tickets (Baustein B)", () => {
+  const report = (...ids: [string, string][]): string => JSON.stringify({ advisories: Object.fromEntries(ids.map(([id, severity], i) => [String(i), { id: i, module_name: `pkg${i}`, severity, title: "t".repeat(60), github_advisory_id: id, findings: [{ version: "1.0.0", paths: ["a>b"] }] }])) });
+  function spy(result: Record<string, unknown> = { created: 1, updated: 0, resolved: 0, overCap: 0, belowMin: 0, notes: [] }) {
+    const calls: { findings: { advisoryId: string }[]; dropped: number; runId: string }[] = [];
+    const tickets = { apply: async (i: never) => { calls.push(i as never); return result; }, forget: async () => undefined };
+    return { calls, tickets };
+  }
+  async function start(t: ReturnType<typeof make>) {
+    const a = await t.service.create(PROJECT, input({ enabled: true }), "u");
+    await t.service.requestRun(PROJECT, a.id, "u");
+    await t.service.markClaimed(PROJECT, { kind: "automation", automationId: a.id, trigger: "manual" });
+    return a;
+  }
+
+  it("Exit-Code ≠ 0 mit gültigem Bericht ist ok: Befunde nach Schweregrad, Tickets, Liste im Lauf; Audit nur mit Zahlen", async () => {
+    const s = spy({ created: 2, updated: 1, resolved: 0, overCap: 1, belowMin: 3, notes: ["Vermerk"] });
+    const t = make({ tickets: s.tickets });
+    const a = await start(t);
+    await t.service.complete({ projectId: PROJECT, runId: "r1", automationId: a.id, raw: raw({ exitCode: 1, output: report(["GHSA-1111-2222-3333", "critical"], ["GHSA-4444-5555-6666", "low"]) }) });
+    const [run] = await t.service.runs(PROJECT, a.id);
+    expect(run).toMatchObject({ status: "ok", exitCode: 1, ticketsCreated: 2, ticketsUpdated: 1, ticketsResolved: 0, skipped: { overCap: 1, belowMin: 3 }, notes: ["Vermerk"] });
+    expect(run?.findings).toEqual({ total: 2, bySeverity: { low: 1, moderate: 0, high: 0, critical: 1 } });
+    expect(run?.findingList?.map((f) => f.advisoryId)).toEqual(["GHSA-1111-2222-3333", "GHSA-4444-5555-6666"]); // höchster Schweregrad zuerst
+    expect(s.calls).toHaveLength(1);
+    const entry = t.audits.find((x) => x.action === "automation.tickets");
+    expect(entry?.detail).toBe("findings=2; created=2; updated=1; resolved=0; overCap=1; belowMin=3");
+  });
+
+  it("die Befunde stammen aus der ungekürzten Ausgabe, nicht aus dem gespeicherten, gekürzten Text", async () => {
+    const s = spy();
+    const t = make({ tickets: s.tickets });
+    const a = await start(t);
+    const many = report(...Array.from({ length: 200 }, (_, i): [string, string] => [`GHSA-aaaa-bbbb-${String(i).padStart(4, "0")}`, "high"]));
+    expect(many.length).toBeGreaterThan(MAX_OUTPUT_CHARS);
+    await t.service.complete({ projectId: PROJECT, runId: "r1", automationId: a.id, raw: raw({ output: many }) });
+    expect(s.calls[0]?.findings).toHaveLength(200);
+    const [run] = await t.service.runs(PROJECT, a.id);
+    expect(run?.outputTruncated).toBe(true);
+    expect(run?.findings?.total).toBe(200);
+    expect(run?.findingList).toHaveLength(50);
+  });
+
+  it.each([
+    ["kaputtes JSON", { output: "{" }],
+    ["Text statt Bericht", { output: "Keine Befunde" }],
+    ["falsches Format", { output: '{"results":[]}' }],
+    ["abgeschnittene Ausgabe", { truncated: true }],
+    ["Exit-Code ohne Ausgabe", { exitCode: 2, output: "" }],
+  ])("%s: Fehler, nie 0 Befunde; keine Tickets und kein „behoben“", async (_name, over) => {
+    const s = spy();
+    const t = make({ tickets: s.tickets });
+    const a = await start(t);
+    await t.service.complete({ projectId: PROJECT, runId: "r1", automationId: a.id, raw: raw(over) });
+    const [run] = await t.service.runs(PROJECT, a.id);
+    expect(run?.status).toBe("error");
+    expect(run?.reason).toBeTruthy();
+    expect(run?.findings).toBeUndefined();
+    expect(s.calls).toEqual([]);
+    expect(t.audits.some((x) => x.action === "automation.tickets")).toBe(false);
+  });
+
+  it("nicht ausgeführt (Netz, Zeitlimit): keine Tickets und kein „behoben“", async () => {
+    const s = spy();
+    const t = make({ tickets: s.tickets });
+    const a = await start(t);
+    await t.service.complete({ projectId: PROJECT, runId: "r1", automationId: a.id, raw: raw({ exitCode: 1, hints: ["network"], output: report(["GHSA-1111-2222-3333", "high"]) }) });
+    expect((await t.service.runs(PROJECT, a.id))[0]?.status).toBe("not-run");
+    expect(s.calls).toEqual([]);
+  });
+
+  it("Wiederholung derselben Meldung wirkt nur einmal", async () => {
+    const s = spy();
+    const t = make({ tickets: s.tickets });
+    const a = await start(t);
+    const input = { projectId: PROJECT, runId: "r1", automationId: a.id, raw: raw({ output: report(["GHSA-1111-2222-3333", "high"]) }) };
+    await t.service.complete(input);
+    await t.service.complete(input);
+    expect(s.calls).toHaveLength(1);
+    expect(await t.service.runs(PROJECT, a.id)).toHaveLength(1);
+  });
+
+  it("scheitert das Anlegen, geht der Fehler an den Aufrufer: kein Lauf gespeichert, der Auslöser bleibt stehen (Versuch gezählt)", async () => {
+    const t = make({ tickets: { apply: async () => { throw new Error("Tracker nicht erreichbar"); }, forget: async () => undefined } });
+    const a = await start(t);
+    await expect(t.service.complete({ projectId: PROJECT, runId: "r1", automationId: a.id, raw: raw({ output: report(["GHSA-1111-2222-3333", "high"]) }) })).rejects.toThrow("Tracker nicht erreichbar");
+    expect(await t.service.runs(PROJECT, a.id)).toEqual([]);
+    const file = await t.store.runsFile(PROJECT);
+    expect(file.state[a.id]?.claimed).toBeUndefined();
+    expect(file.state[a.id]?.attempts).toBe(1);
+    expect(t.audits.map((x) => x.action)).toContain("automation.failed");
+    expect(t.audits.some((x) => x.action === "automation.tickets")).toBe(false);
+  });
+
+  it("ohne verdrahtete Tickets: Befunde im Lauf, Vermerk, kein Fehler", async () => {
+    const t = make();
+    const a = await start(t);
+    await t.service.complete({ projectId: PROJECT, runId: "r1", automationId: a.id, raw: raw({ output: report(["GHSA-1111-2222-3333", "high"]) }) });
+    const [run] = await t.service.runs(PROJECT, a.id);
+    expect(run).toMatchObject({ status: "ok", findings: { total: 1 }, ticketsCreated: 0 });
+    expect(run?.notes?.[0]).toContain("nicht verdrahtet");
+  });
+
+  it("Läufe aus Baustein A (ohne die neuen Felder) bleiben lesbar", async () => {
+    const t = make();
+    const a = await t.service.create(PROJECT, input({ enabled: true }), "u");
+    const { writeFileSync, mkdirSync } = await import("node:fs");
+    mkdirSync(join(t.dir, "projects", PROJECT), { recursive: true });
+    writeFileSync(join(t.dir, "projects", PROJECT, "automation-runs.json"), JSON.stringify({ version: 1, runs: [{ id: "alt", automationId: a.id, trigger: "manual", status: "ok", exitCode: 0, durationMs: 5, output: "x", outputTruncated: false, finishedAt: "2026-12-16T10:00:00Z" }], state: {} }));
+    expect(await t.service.runs(PROJECT, a.id)).toHaveLength(1);
+  });
+
+  it("Löschen der Automatisierung räumt die Zuordnung der Tickets auf", async () => {
+    const forgotten: string[] = [];
+    const t = make({ tickets: { apply: async () => ({}), forget: async (_p, id) => void forgotten.push(id) } });
+    const a = await t.service.create(PROJECT, input(), "u");
+    await t.service.remove(PROJECT, a.id);
+    expect(forgotten).toEqual([a.id]);
   });
 });
