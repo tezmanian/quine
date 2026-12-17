@@ -745,6 +745,44 @@
       "label": "Maximum time limit per automation",
       "description": "Upper bound in minutes for the command of an automation; a higher time limit of the automation is cut to this value. After the limit the run counts as not run."
     },
+    "automations_audit_createTickets": {
+      "label": "Create tickets from audit findings",
+      "description": "On: A successful run of an audit automation creates tickets for new findings, comments on known tickets when details change, and notes in the ticket when a finding is no longer found (only if automations.enabled is on too and the tracker offers ticket creation). Off (default): The findings appear only in the run log, so a first run shows what would get tickets."
+    },
+    "automations_audit_minSeverity": {
+      "label": "Minimum severity for tickets",
+      "description": "Only findings at or above this severity get a ticket (default: High). The others appear in the run log.",
+      "options": {
+        "low": "Low",
+        "moderate": "Moderate",
+        "high": "High",
+        "critical": "Critical"
+      }
+    },
+    "automations_audit_maxNewTickets": {
+      "label": "New tickets per run (cap)",
+      "description": "Maximum number of new tickets per run (with one ticket per finding). The rest appears in the run log, and a note comment on the first ticket created names it; further ones follow with the next runs."
+    },
+    "automations_audit_grouping": {
+      "label": "Tickets per finding or per run",
+      "description": "One ticket per finding (default): duplicates and completion stay simple. One collective ticket per run helps with very many findings (at most 50 findings in the ticket).",
+      "options": {
+        "finding": "One ticket per finding",
+        "run": "One collective ticket per run"
+      }
+    },
+    "automations_audit_labels": {
+      "label": "Labels of audit tickets",
+      "description": "Comma-separated labels every created ticket gets (at most 20, 50 characters each). Labels starting with quine: are set only by Quine itself. Empty (default): none."
+    },
+    "automations_audit_milestone": {
+      "label": "Milestone of audit tickets",
+      "description": "Title or number of the milestone the created tickets are assigned to. Empty (default): none."
+    },
+    "automations_audit_quineLabel": {
+      "label": "Intake label on audit tickets",
+      "description": "On: Created tickets get the project's ticket intake label (quine) and Quine picks them up by itself. Off (default): A human decides which ticket Quine works on."
+    },
     "mcp_enabled": {
       "label": "Enable MCP access",
       "description": "On: the server answers MCP requests at /mcp (only on the port QUINE_MCP_PORT), using personal API tokens and the permissions of the user. Off (default): /mcp answers 404."

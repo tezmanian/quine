@@ -397,3 +397,13 @@ describe("Lernlauf im Worker", () => {
     expect(s.gitCalls.some((c) => c.args.includes("push") && c.args.some((a) => a.includes("refs/heads/main")))).toBe(false);
   });
 });
+
+describe("Pfadsyntax im Lernprompt", () => {
+  it("nennt die erlaubte Syntax mit Beispiel; die umgeschriebene Fassung trifft", () => {
+    const p = learnerPrompt([], [], "X");
+    expect(p).toContain("Never use `{}` or `[]`");
+    expect(p).toContain("apps/worker/**, plugins/agent-*/**");
+    expect(globMatches("apps/worker/**, plugins/agent-*/**", "plugins/agent-claude/src/a.ts")).toBe(true);
+    expect(globMatches("{apps/worker,plugins/agent-*}/**", "apps/worker/src/a.ts")).toBe(false);
+  });
+});

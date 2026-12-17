@@ -164,6 +164,7 @@ docker builder prune -f --filter until=168h     # Build-Cache älter als 7 Tage 
 
 - Logs rotieren selbst: alle Dienste sowie die Sandbox- und Proxy-Container nutzen `json-file` mit `max-size=10m` und `max-file=3`. `docker logs` und `docker compose logs` funktionieren weiter.
 - Der Dockerfile benutzt einen Cache-Mount (BuildKit) für den pnpm-Store; er liegt im Build-Cache und wird von `docker builder prune` mit aufgeräumt.
+- Die Basis-Images kommen standardmäßig von Docker Hub. Mit `--build-arg IMAGE_REGISTRY=mirror.gcr.io/library` (bzw. `args:` unter `build:` in der Compose-Datei) lädt der Build sie aus einem Spiegel, falls Docker Hub gestört ist oder ein Limit greift. Der Build braucht Docker Engine ab 23.0 (eingebauter Dockerfile-Frontend mit Cache-Mounts).
 
 > **Warnung: nie `docker volume prune` und nie `docker system prune --volumes` ausführen.** Beides löscht Volumes, die gerade kein Container benutzt, also auch `quine-data` (Datenbank) und `quine-worker-data`, wenn die Dienste gestoppt sind. Das lässt sich nicht rückgängig machen.
 

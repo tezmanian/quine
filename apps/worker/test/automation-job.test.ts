@@ -46,7 +46,7 @@ describe("Automatisierung im Worker: Befehl in der Sandbox", () => {
   });
 
   it("Exit-Code ≠ 0 mit Ausgabe ist ein normaler Lauf (Befunde)", async () => {
-    const { runs } = await runAutomation({ lines: ['{"vulnerabilities":2}'], code: 1 });
+    const { runs } = await runAutomation({ lines: ['{"advisories":{"vendor/pkg":[{"advisoryId":"PKSA-test-0001","packageName":"vendor/pkg","affectedVersions":"<1.0","title":"Test","severity":"high"}]}}'], code: 1 });
     const [run] = await waitFor(async () => ((await runs()).length > 0 ? await runs() : undefined), 20000, "Lauf");
     expect(run).toMatchObject({ status: "ok", exitCode: 1 });
   });
@@ -84,7 +84,7 @@ describe("Automatisierung im Worker: Befehl in der Sandbox", () => {
   });
 
   it("gültiger JSON-Bericht mit Netzfehler-Wörtern im Advisory-Text ist ein normaler Lauf (kein Hinweis network)", async () => {
-    const report = JSON.stringify({ advisories: [{ title: "ECONNRESET handling: connection refused, failed to connect to host" }] });
+    const report = JSON.stringify({ advisories: { "vendor/pkg": [{ advisoryId: "PKSA-test-0002", packageName: "vendor/pkg", affectedVersions: "<1.0", title: "ECONNRESET handling: connection refused, failed to connect to host", severity: "high" }] } });
     const { s, runs } = await runAutomation({ lines: [report], code: 1 });
     const [run] = await waitFor(async () => ((await runs()).length > 0 ? await runs() : undefined), 20000, "Lauf");
     expect(run).toMatchObject({ status: "ok", exitCode: 1 });

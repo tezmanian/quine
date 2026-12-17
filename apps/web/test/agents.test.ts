@@ -211,9 +211,12 @@ describe("Kosten und alte Einstellungen", () => {
     expect(hasUsage(agent("a", "planner", { usage: { costUsd: 1.2 } }))).toBe(true);
   });
 
-  it("alte Einstellungen je Rolle werden ausgeblendet, skills.paths und andere bleiben", () => {
+  it("alte Einstellungen je Rolle werden ausgeblendet, skills.paths, skills.<rolle>.invoke und andere bleiben", () => {
     for (const key of ["agent.model.planner", "agent.effort.reviewer", "prompts.plan-critic", "skills.implementer"]) expect(isLegacyAgentSetting(key)).toBe(true);
     for (const key of ["skills.paths", "agent.timeoutMs", "agent.maxTimeoutMs", "planning.critics"]) expect(isLegacyAgentSetting(key)).toBe(false);
+    for (const key of ["skills.planner.invoke", "skills.plan-critic.invoke", "skills.implementer.invoke", "skills.reviewer.invoke"]) expect(isLegacyAgentSetting(key)).toBe(false);
+    for (const key of ["skills.planner", "skills.reviewer", "skills.planner.invokeX", "skills.invoke"]) expect(isLegacyAgentSetting(key)).toBe(true);
+    expect(withoutLegacyAgentSettings([{ key: "skills.reviewer" }, { key: "skills.reviewer.invoke" }]).map((x) => x.key)).toEqual(["skills.reviewer.invoke"]);
     expect(withoutLegacyAgentSettings([{ key: "prompts.planner" }, { key: "skills.paths" }]).map((x) => x.key)).toEqual(["skills.paths"]);
   });
 
