@@ -15,6 +15,13 @@ describe("Review-Prompt: Runden bei review.followUpScope", () => {
     expect(text).not.toContain("first review round");
     expect(text).not.toContain("Follow-up round");
     expect(text).not.toContain("PREVIOUS FINDINGS");
+    expect(text).not.toContain("exception");
+    expect(text).toBe(reviewPrompt(task, plans, { ...base, followUp: undefined }, undefined, NONCE));
+  });
+
+  it("mit followUp (erste Runde und Folgerunde) steht der Satz zu exception im Prompt", () => {
+    expect(prompt({ round: "first" })).toContain('"exception" is only for a follow-up round');
+    expect(prompt({ round: "follow-up", sinceSha: SHA, findings: [] })).toContain('"exception" is only for a follow-up round');
   });
 
   it("erste Runde: alle wichtigen Befunde auf einmal und die feste Abschlussliste mit sechs Punkten", () => {
