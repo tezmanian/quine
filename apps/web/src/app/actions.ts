@@ -1130,6 +1130,83 @@ export async function testAgentSecretAction(_prev: AgentSecretActionState | unde
   }
 }
 
+
+// ---- Automatisierungen (Entscheidung 0047, Baustein C) -----------------------------------------------------------------------
+
+const automationsPagePath = (projectId: string): string => `/projects/${projectId}`;
+
+/** Fehler der Automatisierungs-Aktionen: übersetzte Texte ohne Serverdetails (Befehl und Ausgabe sind fremder Text) */
+async function automationFail(error: unknown): Promise<ActionState> {
+  if (error instanceof ServerError) {
+    const { errorKey } = await import("@/lib/automations");
+    return { ok: false, error: await tr(`automations.error.${errorKey(error.status, error.code)}`) };
+  }
+  if (isRedirect(error)) throw error;
+  return { ok: false, error: await tr("actions.unexpected") };
+}
+
+/** Legt an (`automationId` leer) oder ändert (Felder `projectId`, `automationId`, `name`, `trigger`, `command`, `format`, `timeoutMinutes`). Ein neuer Eintrag ist aus. */
+export async function saveAutomationAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const { inputFromForm } = await import("@/lib/automations");
+  const projectId = text(form, "projectId").trim();
+  const automationId = text(form, "automationId").trim();
+  if (projectId === "") return { ok: false, error: await tr("automations.error.invalid") };
+  const parsed = inputFromForm((k) => text(form, k));
+  if (parsed.problem !== undefined) return { ok: false, error: await tr(`automations.error.${parsed.problem}`) };
+  const { type: _type, ...rest } = parsed.body;
+  try {
+    if (automationId === "") await api.createAutomation(projectId, parsed.body);
+    else await api.updateAutomation(projectId, automationId, { ...rest, timeoutMinutes: parsed.body.timeoutMinutes });
+  } catch (error) {
+    return await automationFail(error);
+  }
+  revalidatePath(automationsPagePath(projectId));
+  return { ok: true, message: await tr(automationId === "" ? "automations.created" : "automations.saved", { name: parsed.body.name }) };
+}
+
+/** Ein- oder ausschalten (Felder `projectId`, `automationId`, `enabled` = `yes` oder `no`) */
+export async function toggleAutomationAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const projectId = text(form, "projectId").trim();
+  const automationId = text(form, "automationId").trim();
+  const enabled = text(form, "enabled");
+  if (projectId === "" || automationId === "" || (enabled !== "yes" && enabled !== "no")) return { ok: false, error: await tr("automations.error.invalid") };
+  try {
+    await api.updateAutomation(projectId, automationId, { enabled: enabled === "yes" });
+  } catch (error) {
+    return await automationFail(error);
+  }
+  revalidatePath(automationsPagePath(projectId));
+  return { ok: true, message: await tr(enabled === "yes" ? "automations.switchedOn" : "automations.switchedOff") };
+}
+
+/** Löscht (Felder `projectId`, `automationId`, `confirm` = `yes`); ohne Bestätigung geht nichts zum Server */
+export async function deleteAutomationAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const projectId = text(form, "projectId").trim();
+  const automationId = text(form, "automationId").trim();
+  if (projectId === "" || automationId === "") return { ok: false, error: await tr("automations.error.invalid") };
+  if (text(form, "confirm") !== "yes") return { ok: false, error: await tr("automations.error.confirm") };
+  try {
+    await api.deleteAutomation(projectId, automationId);
+  } catch (error) {
+    return await automationFail(error);
+  }
+  revalidatePath(automationsPagePath(projectId));
+  return { ok: true, message: await tr("automations.deleted") };
+}
+
+/** „Jetzt ausführen“ (Felder `projectId`, `automationId`): der Server merkt den Wunsch, der Lauf folgt später */
+export async function runAutomationAction(_prev: ActionState | undefined, form: FormData): Promise<ActionState> {
+  const projectId = text(form, "projectId").trim();
+  const automationId = text(form, "automationId").trim();
+  if (projectId === "" || automationId === "") return { ok: false, error: await tr("automations.error.invalid") };
+  try {
+    await api.runAutomation(projectId, automationId);
+  } catch (error) {
+    return await automationFail(error);
+  }
+  revalidatePath(automationsPagePath(projectId));
+  return { ok: true, message: await tr("automations.runRequested") };
+}
 // ---- Benachrichtigungen ---------------------------------------------------------------------------------------------------
 
 const notificationsPath = (projectId: string): string => (projectId === "" ? "/admin/notifications" : `/projects/${projectId}`);
