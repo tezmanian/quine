@@ -42,6 +42,13 @@ describe("enforceFollowUpScope (reine Funktion)", () => {
     expect(enforceFollowUpScope([important({ file: "", line: undefined })], changed).downgraded).toBe(0);
   });
 
+  it("gelöschte oder binäre Datei (leere Liste) zählt als geändert: Befund bleibt wichtig, mit und ohne Zeile; andere Dateien werden weiter herabgestuft", () => {
+    const deleted = { ...changed, "test/a.test.ts": [] as [number, number][] };
+    const r = enforceFollowUpScope([important({ file: "test/a.test.ts", line: 40, reason: "Test gelöscht" }), important({ file: "test/a.test.ts", line: undefined }), important({ file: "src/other.ts", line: 5 })], deleted);
+    expect(r.findings.map((f) => f.severity)).toEqual(["important", "important", "minor"]);
+    expect(r.downgraded).toBe(1);
+  });
+
   it("kleine Befunde bleiben unberührt; Dateiname wie Objekt-Eigenschaft ist unverändert", () => {
     const r = enforceFollowUpScope([minor(), important({ file: "constructor", line: undefined })], changed);
     expect(r.findings[0]).toEqual(minor());
@@ -188,6 +195,26 @@ describe("Review-Folgerunden: Herabstufung beim Abschluss", () => {
     await finish(h, (await claimReview(h))!, { findings: [important({ file: "src/old.ts", line: 50 })], changedLines: { "src/new.ts": [[1, 2]] } });
     expect((await h.getTask(t.id)).status).toBe("in-review");
     expect(stateFile(h).tasks[t.id]?.gateRequests).toBe(0);
+  });
+
+  it("gate: wichtiger Befund zu einer vom Fix gelöschten Datei (changedLines []) bleibt wichtig und löst einen Änderungswunsch aus", async () => {
+    const h = await setup();
+    const { t } = await start(h, "gate", "fix");
+    await finish(h, (await claimReview(h))!, { findings: [minor()] });
+    await nextCommit(h, t.id, COMMIT("b"));
+    await finish(h, (await claimReview(h))!, { findings: [important({ file: "test/a.test.ts", line: 4, reason: "Test gelöscht" })], changedLines: { "test/a.test.ts": [] } });
+    expect(comments(h).at(-1)).not.toContain("herabgestuft");
+    expect(comments(h).at(-1)).toContain("1 wichtige Befund");
+    expect(stateFile(h).tasks[t.id]?.gateRequests).toBeGreaterThan(0);
+  });
+
+  it("fix: wichtiger Befund zu einer gelöschten Datei löst eine Nachbesserung aus", async () => {
+    const h = await setup();
+    const { t } = await start(h, "fix", "fix");
+    await finish(h, (await claimReview(h))!, { findings: [] });
+    await nextCommit(h, t.id, COMMIT("b"));
+    await finish(h, (await claimReview(h))!, { findings: [important({ file: "test/a.test.ts", line: 4, reason: "Test gelöscht", scope: "plan" })], changedLines: { "test/a.test.ts": [] } });
+    expect(await h.claim({ kinds: ["build"] })).toBeDefined();
   });
 
   it("fix: ein herabgestufter Befund löst keine Nachbesserung aus", async () => {

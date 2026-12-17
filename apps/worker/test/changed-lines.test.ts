@@ -23,9 +23,28 @@ describe("parseChangedLines", () => {
     expect(out).toEqual({ "new.ts": [[4, 4]] });
   });
 
-  it("gelöschte Datei: keine Bereiche, kein Eintrag", () => {
+  it("gelöschte Datei: Eintrag mit leerer Liste (zählt als geändert)", () => {
     const out = parseChangedLines(diff("diff --git a/gone.ts b/gone.ts", "deleted file mode 100644", "--- a/gone.ts", "+++ /dev/null", "@@ -1,3 +0,0 @@", "-a", "-b", "-c"));
-    expect(out).toEqual({});
+    expect(out).toEqual({ "gone.ts": [] });
+  });
+
+  it("binäre Änderung: Eintrag mit leerer Liste; Moduswechsel ohne Hunks bleibt ohne Eintrag", () => {
+    const out = parseChangedLines(
+      diff("diff --git a/img/a b.png b/img/a b.png", "index 1..2 100644", "Binary files a/img/a b.png and b/img/a b.png differ", "diff --git a/run.sh b/run.sh", "old mode 100644", "new mode 100755"),
+    );
+    expect(out).toEqual({ "img/a b.png": [] });
+  });
+
+  it("Mix aus gelöschter, geänderter und umbenannter Datei (--no-renames: Löschung plus Neuanlage)", () => {
+    const out = parseChangedLines(
+      diff(
+        "diff --git a/gone.ts b/gone.ts", "deleted file mode 100644", "--- a/gone.ts", "+++ /dev/null", "@@ -1 +0,0 @@", "-a",
+        "diff --git a/src/a.ts b/src/a.ts", "--- a/src/a.ts", "+++ b/src/a.ts", "@@ -2 +2 @@", "-x", "+y",
+        "diff --git a/old.ts b/old.ts", "deleted file mode 100644", "--- a/old.ts", "+++ /dev/null", "@@ -1 +0,0 @@", "-z",
+        "diff --git a/new.ts b/new.ts", "new file mode 100644", "--- /dev/null", "+++ b/new.ts", "@@ -0,0 +1 @@", "+z",
+      ),
+    );
+    expect(out).toEqual({ "gone.ts": [], "src/a.ts": [[2, 2]], "old.ts": [], "new.ts": [[1, 1]] });
   });
 
   it("reiner Löschhunk (Zählung 0): die Stelle der Löschung gilt als berührt", () => {

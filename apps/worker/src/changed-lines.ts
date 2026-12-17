@@ -12,30 +12,70 @@ export type ChangedLines = Record<string, [number, number][]>;
 
 /** Pfad der neuen Seite aus `+++ b/pfad` (auch mit Anführungszeichen); `undefined` bei `/dev/null` (gelöschte Datei) */
 function newPath(line: string): string | undefined {
-  let path = line.slice(4).trim();
+  return sidePath(line.slice(4), "b/");
+}
+
+/** Pfad einer Seite (`a/pfad`, `b/pfad`, auch mit Anführungszeichen); `undefined` bei `/dev/null` */
+function sidePath(raw: string, prefix: "a/" | "b/"): string | undefined {
+  let path = raw.trim();
   if (path.startsWith('"') && path.endsWith('"')) {
     path = path.slice(1, -1).replace(/\\(["\\])/g, "$1");
   }
   if (path === "/dev/null") return undefined;
-  return path.startsWith("b/") ? path.slice(2) : path;
+  return path.startsWith(prefix) ? path.slice(prefix.length) : path;
+}
+
+/** Beide Pfade aus `Binary files a/x and b/y differ`; bei nicht eindeutig lesbarem Pfad gibt es keinen Eintrag */
+function binaryPaths(line: string): string[] {
+  const m = /^Binary files (.+?) and (.+) differ$/.exec(line);
+  if (!m) return [];
+  const left = m[1]!;
+  const right = m[2]!;
+  const okLeft = left === "/dev/null" || left.startsWith("a/") || left.startsWith('"a/');
+  const okRight = right === "/dev/null" || right.startsWith("b/") || right.startsWith('"b/');
+  if (!okLeft || !okRight) return [];
+  return [sidePath(left, "a/"), sidePath(right, "b/")].filter((p): p is string => p !== undefined);
 }
 
 /**
- * Wertet die Diff-Ausgabe aus. Gelöschte Dateien haben keine Bereiche (fehlen im Ergebnis), eine Umbenennung zählt unter dem neuen Pfad
- * (mit Änderungen: deren Hunks; rein umbenannt: ganze Datei ohne Hunks, also kein Eintrag). Ein reiner Löschhunk (`+a,0`) zählt als die
+ * Wertet die Diff-Ausgabe aus. Gelöschte und binär geänderte Dateien erscheinen mit leerer Liste `[]` (= Datei geändert, keine Zeilen); mit
+ * --no-renames ist eine Umbenennung Löschung plus Neuanlage, beide Pfade zählen. Reine Moduswechsel ohne Hunks bleiben ohne Eintrag. Ein reiner Löschhunk (`+a,0`) zählt als die
  * eine Zeile an der Stelle `a` (Nachbarschaft der Löschung). Bereiche je Datei sind sortiert und zusammengefasst; mehr als
  * `MAX_CHANGED_RANGES` werden zu einem Bereich vereinigt. Mehr als `MAX_CHANGED_FILES` Dateien: `undefined` (Angabe weglassen).
  */
 export function parseChangedLines(diff: string): ChangedLines | undefined {
   const out = new Map<string, [number, number][]>();
   let current: [number, number][] | undefined;
+  let oldPath: string | undefined;
+  let inHeader = true;
   for (const line of diff.split("\n")) {
-    if (line.startsWith("+++ ")) {
-      const path = newPath(line);
-      current = path === undefined ? undefined : (out.get(path) ?? []);
-      if (path !== undefined) out.set(path, current as [number, number][]);
+    if (line.startsWith("diff --git ")) {
+      inHeader = true;
+      current = undefined;
+      oldPath = undefined;
       continue;
     }
+    if (inHeader && line.startsWith("--- ")) {
+      oldPath = sidePath(line.slice(4), "a/");
+      continue;
+    }
+    if (inHeader && line.startsWith("+++ ")) {
+      const path = newPath(line);
+      if (path === undefined) {
+        // gelöschte Datei: Eintrag mit leerer Liste (zählt als „Datei geändert“)
+        current = undefined;
+        if (oldPath !== undefined && !out.has(oldPath)) out.set(oldPath, []);
+      } else {
+        current = out.get(path) ?? [];
+        out.set(path, current);
+      }
+      continue;
+    }
+    if (inHeader && line.startsWith("Binary files ")) {
+      for (const p of binaryPaths(line)) if (!out.has(p)) out.set(p, []);
+      continue;
+    }
+    if (line.startsWith("@@")) inHeader = false;
     if (current === undefined) continue;
     const m = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(line);
     if (!m) continue;
@@ -49,7 +89,11 @@ export function parseChangedLines(diff: string): ChangedLines | undefined {
   if (out.size > MAX_CHANGED_FILES) return undefined;
   const result: ChangedLines = {};
   for (const [path, ranges] of out) {
-    if (ranges.length === 0) continue;
+    if (ranges.length === 0) {
+      // gelöschte oder binär geänderte Datei: leere Liste = Datei geändert
+      result[path] = [];
+      continue;
+    }
     const sorted = [...ranges].sort((a, b) => a[0] - b[0]);
     const merged: [number, number][] = [];
     for (const r of sorted) {

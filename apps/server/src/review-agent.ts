@@ -89,7 +89,7 @@ export const MAX_CHANGED_RANGES = 200;
 /** Abstand in Zeilen, den ein Befund von einer geänderten Zeile haben darf, damit er noch als „geänderter Code“ gilt (Reviewer raten die Zeile gelegentlich) */
 export const LINE_TOLERANCE = 3;
 
-/** Geänderte Zeilenbereiche (neue Seite, `[von, bis]` einschließlich) je Datei seit dem zuletzt geprüften Commit */
+/** Geänderte Zeilenbereiche (neue Seite, `[von, bis]` einschließlich) je Datei seit dem zuletzt geprüften Commit; `[]` = Datei geändert ohne Zeilenbereiche (gelöscht oder binär) */
 export const changedLinesSchema = z
   .record(z.string().max(MAX_FILE), z.array(z.tuple([z.number().int().min(1).max(10_000_000), z.number().int().min(1).max(10_000_000)])).max(MAX_CHANGED_RANGES))
   .refine((r) => Object.keys(r).length <= MAX_CHANGED_FILES, "zu viele Dateien");
@@ -259,7 +259,7 @@ export const DOWNGRADE_NOTE = "Herabgestuft: Folgerunde, Zeile vom Fix nicht ge�
 /**
  * Folgerunde (`review.followUpScope = fix`): Ein wichtiger Befund ohne Kennzeichnung (`exception`), dessen Datei der Fix nicht geändert hat
  * oder dessen Zeile (mit `LINE_TOLERANCE` Zeilen Spielraum) in keinem geänderten Bereich liegt, wird „gering“ (ohne `scope`, mit Vermerk).
- * Ohne Zeile zählt die Datei: geändert = bleibt wichtig. Ohne Datei oder bei einem anderen Repo einer PR-Gruppe (keine Angabe dazu) bleibt
+ * Ohne Zeile zählt die Datei: geändert = bleibt wichtig; ebenso bei leerer Bereichsliste (gelöschte oder binär geänderte Datei). Ohne Datei oder bei einem anderen Repo einer PR-Gruppe (keine Angabe dazu) bleibt
  * der Befund. Befunde, die einem wichtigen Befund der Vorrunde (`previous`) entsprechen, bleiben wichtig. Reine Funktion.
  */
 export function enforceFollowUpScope(findings: readonly Finding[], changedLines: ChangedLines, group?: { known: ReadonlySet<string>; first: string }, previous: readonly Pick<Finding, "file" | "line" | "reason">[] = []): { findings: Finding[]; downgraded: number } {
@@ -276,7 +276,7 @@ export function enforceFollowUpScope(findings: readonly Finding[], changedLines:
       file = split.file;
     }
     const ranges = Object.hasOwn(changedLines, file) ? changedLines[file] : undefined;
-    const changed = ranges !== undefined && (f.line === undefined || ranges.some(([from, to]) => f.line! >= from - LINE_TOLERANCE && f.line! <= to + LINE_TOLERANCE));
+    const changed = ranges !== undefined && (ranges.length === 0 || f.line === undefined || ranges.some(([from, to]) => f.line! >= from - LINE_TOLERANCE && f.line! <= to + LINE_TOLERANCE));
     if (changed) return f;
     downgraded += 1;
     const { scope: _scope, ...rest } = f;
