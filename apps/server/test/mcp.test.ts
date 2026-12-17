@@ -250,7 +250,8 @@ describe("/mcp: keine Secrets in Antworten", () => {
 
 describe("/mcp: Ratenbegrenzung und Protokoll", () => {
   it("60 Aufrufe je Token und Minute, danach 429 mit Retry-After; ein anderes Token ist unberührt", async () => {
-    const m = await mcpSetup();
+    const clock = { t: 1_000_000 }; // Test-Uhr: das Fenster läuft während des Tests nicht ab
+    const m = await mcpSetup({}, true, () => clock.t);
     const a = await m.token(m.ada, { name: "a" });
     const b = await m.token(m.ada, { name: "b" });
     for (let i = 0; i < 60; i++) expect((await m.rpc(a.token, "tools/list")).status).toBe(200);
@@ -261,12 +262,13 @@ describe("/mcp: Ratenbegrenzung und Protokoll", () => {
   });
 
   it("das Fenster ist konfigurierbar und beginnt neu", async () => {
-    const m = await mcpSetup({ config: { mcpRateLimit: 2, mcpRateWindowMs: 1000 } });
+    const clock = { t: 1_000_000 };
+    const m = await mcpSetup({ config: { mcpRateLimit: 2, mcpRateWindowMs: 1000 } }, true, () => clock.t);
     const a = await m.token(m.ada);
     expect((await m.rpc(a.token, "tools/list")).status).toBe(200);
     expect((await m.rpc(a.token, "tools/list")).status).toBe(200);
     expect((await m.rpc(a.token, "tools/list")).status).toBe(429);
-    await new Promise((r) => setTimeout(r, 1100));
+    clock.t += 1100;
     expect((await m.rpc(a.token, "tools/list")).status).toBe(200);
   });
 

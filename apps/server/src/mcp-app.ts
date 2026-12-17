@@ -22,11 +22,14 @@ const json = (status: number, code: string, message: string, headers: Record<str
  * Reihenfolge: `mcp.enabled` aus → 404 (vor der Anmeldung); Anmeldung nur mit persönlichem API-Token (`Authorization: Bearer`;
  * `QUINE_UI_TOKEN`, `QUINE_WORKER_TOKEN` und Sitzungen gelten hier nicht) → 401; Ratenbegrenzung je Token → 429; zustandsloses
  * Streamable HTTP mit JSON-Antworten (nur POST).
+ *
+ * `now` ist die Uhr des Ratenfensters (Standard: Wanduhr); Tests geben eine Test-Uhr mit, damit das Fenster nicht von der Geschwindigkeit
+ * des Runners abhängt.
  */
-export function createMcpApp(quine: Quine): Hono {
+export function createMcpApp(quine: Quine, now: () => number = () => Date.now()): Hono {
   const app = new Hono();
   const model = createReadModel(quine);
-  const limiter = new RateLimiter(quine.config.mcpRateLimit, quine.config.mcpRateWindowMs, () => Date.now());
+  const limiter = new RateLimiter(quine.config.mcpRateLimit, quine.config.mcpRateWindowMs, now);
 
   app.notFound((c) => c.json({ error: { code: "not_found", message: "Nicht gefunden" } }, 404));
   app.onError((error, c) => {
