@@ -869,6 +869,8 @@ describe("Review für fremde Pushes", () => {
 describe("review.deltaAfterMerge: eigener Diff statt Dateiliste nach fremdem Kopf", () => {
   const OWN = "a".repeat(40);
   const SHA2 = "2".repeat(40);
+  const MAIN1 = "a".repeat(40);
+  const MAIN2 = "b".repeat(40);
   const doneReview = async (h: Harness, c: ClaimResult | undefined) => { expect(c).toBeDefined(); const r = await h.worker(`/jobs/${c!.job.id}/complete`, { lockToken: c!.job.lockToken, result: { summary: "Review fertig", review: { findings: [] } } }); expect(r.status).toBe(200); };
   const reviewState = (h: Harness) => JSON.parse(readFileSync(join(h.dataDir, "review-agent.json"), "utf8")) as { tasks: Record<string, { pending?: string; reviewed: string[]; pendingDelta?: { base: string } ; prHunks?: { commit: string } }> };
   const foreignNotes = (h: Harness) => comments(h).filter((b) => b.includes("quine:review-foreign"));
@@ -885,7 +887,8 @@ describe("review.deltaAfterMerge: eigener Diff statt Dateiliste nach fremdem Kop
   }
   const merge = async (h: Harness, pr: number, files: Record<string, string>, mainFiles: string[]) => {
     h.scm.diffs = { [pr]: diff(SHA2, files) };
-    h.scm.compare = { [`${OWN}..${SHA2}`]: mainFiles };
+    h.scm.mainHead = MAIN2;
+    h.scm.compare = { [`${MAIN1}..${MAIN2}`]: mainFiles };
     checks(h, pr, SHA2, [run(1, "build", "success")]);
     await poll(h);
     await poll(h);
@@ -928,6 +931,19 @@ describe("review.deltaAfterMerge: eigener Diff statt Dateiliste nach fremdem Kop
     const claim = await h.claim({ kinds: ["review"] });
     expect(claim?.review).toMatchObject({ headSha: SHA2 });
     expect(claim?.review?.delta).toBeUndefined();
+  });
+
+  it("fremder Push ohne Merge mit neuem eigenem Code in einer PR-Datei (main unverändert): volles Review", async () => {
+    const { h, t, pr } = await start();
+    // main hat sich nicht bewegt: die Main-Seite ist leer, auch wenn sich die PR-Köpfe in b.ts unterscheiden
+    h.scm.compare = { [`${OWN}..${SHA2}`]: ["src/b.ts"] };
+    h.scm.diffs = { [pr]: diff(SHA2, { "src/a.ts": patch("eigene Zeile A"), "src/b.ts": patch("neuer Code B") }) };
+    checks(h, pr, SHA2, [run(1, "build", "success")]);
+    await poll(h);
+    await poll(h);
+    expect(reviewState(h).tasks[t.id]).toMatchObject({ pending: SHA2 });
+    expect(reviewState(h).tasks[t.id]?.pendingDelta).toBeUndefined();
+    expect((await h.claim({ kinds: ["review"] }))?.review?.delta).toBeUndefined();
   });
 
   it("neue Datei im PR-Diff: volles Review", async () => {

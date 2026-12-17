@@ -126,7 +126,7 @@ const taskStateSchema = z.object({
   /** Dateien des PR (inklusive später gelöschter oder zurückgenommener) beim zuletzt geprüften Commit; fehlt in älteren Dateien */
   prFiles: z.array(z.string()).optional(),
   /** Hashes der Hunks des eigenen PR-Diffs je Datei beim Commit `commit` (Vergleichsbasis für `review.deltaAfterMerge`); fehlt in älteren Zuständen und ohne Patches */
-  prHunks: z.object({ commit: z.string(), files: z.record(z.array(z.string())) }).optional(),
+  prHunks: z.object({ commit: z.string(), files: z.record(z.array(z.string())), mainHead: z.string().optional() }).optional(),
   /** Vorgemerkter Delta-Review: der Kopf, der zuletzt voll bzw. als Delta geprüfte Kopf davor und die geänderten Stellen */
   pendingDelta: z.object({ commit: z.string(), base: z.string(), changes: z.array(z.object({ file: z.string(), patch: z.string() })) }).optional(),
   /** Köpfe, deren laufendes Review ein Delta-Review ist (Kopf → Basis); wird mit dem Ergebnis geräumt */
@@ -485,12 +485,18 @@ export class ReviewAgent {
     return stored?.commit === commit ? structuredClone(stored.files) : undefined;
   }
 
-  /** Merkt den Stand der Hunks zum Commit (`undefined`: Stand unbekannt, löscht den alten). */
-  async savePrHunks(taskId: Id, commit: string, files: HunkMap | undefined): Promise<void> {
+  /** Der beim gemerkten Stand gelesene Kopf des Standard-Branches (Basis für die Main-Seite einer Änderung); `undefined`, wenn unbekannt. */
+  async prMainHead(taskId: Id, commit: string): Promise<string | undefined> {
+    const stored = (await this.load()).tasks[taskId]?.prHunks;
+    return stored?.commit === commit ? stored.mainHead : undefined;
+  }
+
+  /** Merkt den Stand der Hunks zum Commit (`undefined`: Stand unbekannt, löscht den alten) samt Kopf des Standard-Branches, falls bekannt. */
+  async savePrHunks(taskId: Id, commit: string, files: HunkMap | undefined, mainHead?: string): Promise<void> {
     await this.mutate((s) => {
       const t = this.taskOf(s, taskId);
       if (files === undefined) delete t.prHunks;
-      else t.prHunks = { commit, files: structuredClone(files) };
+      else t.prHunks = { commit, files: structuredClone(files), ...(mainHead !== undefined ? { mainHead } : {}) };
     });
   }
 
@@ -606,7 +612,9 @@ export class ReviewAgent {
       // PR-Gruppe: kein Delta-Review (`repoId` gesetzt)
       if (!entry || !pr || pr.repoId !== undefined) return;
       const own = await fetchOwnDiff(entry.scm, pr.repoUrl, pr.number, commit).catch(() => undefined);
-      await this.savePrHunks(taskId, commit, own?.hunks);
+      const getHead = (entry.scm as { getBranchHead?: (repoUrl: string, branch?: string) => Promise<{ sha: string }> }).getBranchHead;
+      const mainHead = typeof getHead === "function" ? await getHead.call(entry.scm, pr.repoUrl).then((h) => h.sha, () => undefined) : undefined;
+      await this.savePrHunks(taskId, commit, own?.hunks, mainHead);
     } catch (error) {
       this.deps.log.warn("Hunks des PR konnten nicht festgehalten werden", { taskId, message: message(error) });
     }

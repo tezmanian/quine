@@ -192,7 +192,7 @@ type WithCompare = { compareCommits?: (repoUrl: string, base: string, head: stri
 type WithBranchHead = { getBranchHead?: (repoUrl: string, branch?: string) => Promise<{ sha: string }> };
 
 /** Was CiRepair vom Review-Agenten braucht; die Delta-Methoden (`review.deltaAfterMerge`) sind optional */
-type ReviewPort = Pick<ReviewAgent, "noteForeignHead" | "lastReviewed" | "markReviewedUnchanged" | "prFiles" | "savePrFiles" | "openFindings" | "markAddressed" | "unaddressedNote"> & Partial<Pick<ReviewAgent, "noteDeltaHead" | "prHunks" | "reviewFor" | "savePrHunks">>;
+type ReviewPort = Pick<ReviewAgent, "noteForeignHead" | "lastReviewed" | "markReviewedUnchanged" | "prFiles" | "savePrFiles" | "openFindings" | "markAddressed" | "unaddressedNote"> & Partial<Pick<ReviewAgent, "noteDeltaHead" | "prHunks" | "prMainHead" | "reviewFor" | "savePrHunks">>;
 type Checking = ScmProvider & Required<Pick<ScmProvider, "getChecks">>;
 const hasChecks = (scm: ScmProvider): scm is Checking => typeof scm.getChecks === "function";
 
@@ -420,16 +420,22 @@ export class CiRepair {
    * die Dateiliste wie bisher. PR-Gruppen kommen nie hierher (`reportHead` kehrt dort vorher zurück).
    */
   private async deltaHead(scm: Checking, compare: NonNullable<WithCompare["compareCommits"]>, review: ReviewPort, task: Task, project: Project, pr: PullRequestRef, headSha: string, previous: string): Promise<boolean> {
-    if (!review.prHunks || !review.savePrHunks || !review.noteDeltaHead || !review.reviewFor) return false;
+    if (!review.prHunks || !review.prMainHead || !review.savePrHunks || !review.noteDeltaHead || !review.reviewFor) return false;
     let own: Awaited<ReturnType<typeof fetchOwnDiff>>;
     let stored: Awaited<ReturnType<NonNullable<typeof review.prHunks>>>;
     let mainFiles: Set<string>;
+    let newMain: string;
     try {
       stored = await review.prHunks(task.id, previous);
       if (stored === undefined) return false;
       own = await fetchOwnDiff(scm, project.repoUrl, pr.number, headSha);
       if (own === undefined) return false;
-      mainFiles = new Set(await compare.call(scm, project.repoUrl, previous, headSha));
+      // Main-Seite: Dateien, die main seit dem Stand beim letzten Review änderte. Der Vergleich der PR-Köpfe wäre falsch: er enthielte auch eigene Änderungen.
+      const getHead = (scm as WithBranchHead).getBranchHead;
+      const oldMain = await review.prMainHead(task.id, previous);
+      if (oldMain === undefined || typeof getHead !== "function") return false;
+      newMain = (await getHead.call(scm, project.repoUrl)).sha;
+      mainFiles = new Set(oldMain === newMain ? [] : await compare.call(scm, project.repoUrl, oldMain, newMain));
     } catch (error) {
       this.deps.log.warn("Eigener Diff des PR für den Delta-Vergleich nicht lesbar", { taskId: task.id, message: message(error) });
       return false;
@@ -441,7 +447,7 @@ export class CiRepair {
     // Ein Ergebnis für `previous` muss es geben (sonst bliebe ein übernommener oder Delta-Kopf ungeprüft): dann volles Review
     const prior = cls.kind === "full" ? undefined : await review.reviewFor(task.id, previous);
     if (cls.kind === "unchanged" && prior) {
-      await review.savePrHunks(task.id, headSha, own.hunks);
+      await review.savePrHunks(task.id, headSha, own.hunks, newMain);
       if (!(await review.markReviewedUnchanged(task.id, headSha, previous))) return true;
       this.deps.log.info("Fremder Push ohne Änderung am eigenen Diff: kein Review nötig", { taskId: task.id, commit: short });
       await this.noteReview(scm, task, project, pr, `Fremder Push (z. B. Merge von main) ohne Änderung am eigenen Diff des PR, kein Review nötig; das letzte Ergebnis gilt. (Commit ${short})`);
