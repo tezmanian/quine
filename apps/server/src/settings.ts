@@ -646,6 +646,16 @@ export const REGISTRY: readonly SettingDef[] = [
     section: "worker",
     messages: { int: "agent.timeoutMs muss eine ganze Zahl (Millisekunden) sein", min: "agent.timeoutMs muss mindestens 1 Minute (60000 ms) sein" },
   }),
+  boolSetting({
+    key: "agents.gemini.enabled",
+    scope: "global",
+    default: false,
+    label: "Agent Gemini anbieten",
+    description:
+      "An: Die Gemini CLI (Plugin agent-gemini) erscheint in der Agentenauswahl, und Agenten dürfen mit dem Plugin gemini gespeichert werden. Die Anmeldung (Konto-Anmeldedaten oder API-Schlüssel) richtest du unter „Zugangsdaten“ bzw. in der .env des Workers ein, siehe docs/betrieb.md. Aus (Standard): Gemini wird nicht angeboten, und neue Speicherungen mit dem Plugin gemini lehnt der Server ab; bereits gespeicherte Agenten bleiben unverändert sichtbar.",
+    section: "worker",
+    messages: { bool: "agents.gemini.enabled muss true oder false sein" },
+  }),
   intSetting({
     key: "snapshot.intervalMs",
     scope: "both",

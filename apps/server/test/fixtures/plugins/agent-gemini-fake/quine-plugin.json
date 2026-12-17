@@ -1,0 +1,7 @@
+{
+  "name": "@quine/plugin-agent-gemini",
+  "version": "0.1.0",
+  "extensionPoint": "agent",
+  "displayName": "Gemini (Test, wie das echte Manifest)",
+  "permissions": { "secrets": ["GEMINI_API_KEY", "GEMINI_OAUTH_CREDS_JSON"] }
+}

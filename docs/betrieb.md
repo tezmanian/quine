@@ -375,6 +375,42 @@ Der Server gibt die Werte nur beim Abholen eines Jobs aus und nur über einen si
 
 Der Knopf prüft **nur die Form** des gültigen Tresorwerts (nicht leer, bei `CODEX_AUTH_JSON` die Form von `auth.json`). Er fragt den Anbieter nicht, startet keinen Agenten und verbraucht keine Quota; ob die Anmeldung beim Anbieter gilt, zeigt erst ein Lauf. Ein Wert aus der `.env` ist für den Server nicht prüfbar. Das Ergebnis nennt nie den Wert, seine Länge oder eine Prüfsumme.
 
+## 6k. Agent Gemini: Anmeldung einrichten (`agents.gemini.enabled`)
+
+Entscheidung 0046, Bausteine B und C. Das Plugin `agent-gemini` startet die Gemini CLI als dritten Agenten neben Claude Code und Codex. Die Einstellung `agents.gemini.enabled` (Einstellungen, Abschnitt „Worker und Agent“, global) ist **standardmäßig aus**: Dann bietet die Agentenauswahl Gemini nicht an, und der Server lehnt neue Speicherungen eines Agenten mit dem Plugin `gemini` ab. Bereits gespeicherte Agenten mit `gemini` bleiben unverändert sichtbar und lassen sich weiter speichern. Wer Gemini nicht nutzt, muss nichts tun.
+
+**Stand und offene Punkte (ehrlich):** Die Gemini CLI war beim Bau nicht verfügbar. Aufruf, Stream-Format und die Konto-Anmeldung ohne Browser sind **Annahmen nach Dokumentation und nicht an einer echten CLI belegt** (`plugins/agent-gemini/VERIFIED.md`). Außerdem ist `gemini` **noch nicht im Sandbox-Image** (`plugins/sandbox-docker`) und noch nicht in `pnpm quine doctor` eingebunden; ohne eigenes Image mit der CLI läuft Gemini praktisch nicht. Beides ist offen.
+
+### Zwei Wege der Anmeldung
+
+Der Adapter bevorzugt den ersten Weg und nimmt sonst den zweiten; ein gesetztes Geheimnis genügt, damit der Worker das Plugin lädt.
+
+1. **Konto-Anmeldedaten** (`GEMINI_OAUTH_CREDS_JSON`): Inhalt der Datei `oauth_creds.json`, die die Gemini CLI nach einer Anmeldung mit dem Google-Konto auf einem Rechner mit Browser unter `~/.gemini/` ablegt. Ob die CLI damit **headless** in einer frischen Sandbox arbeitet (auch die Token-Erneuerung), ist **nicht belegt**; geht es nicht, ist der API-Schlüssel der Weg. Der Adapter schreibt die Daten je Lauf in ein frisches Home auf tmpfs und löscht sie danach.
+2. **API-Schlüssel** (`GEMINI_API_KEY`): Schlüssel aus Google AI Studio.
+
+### Bereitstellen
+
+- **Über die `.env`:** `GEMINI_API_KEY=…` bzw. `GEMINI_OAUTH_CREDS_JSON=…` in `deploy/.env` des Workers (nie ins Repo), dann `docker compose up -d worker`.
+- **Über die Web-UI:** Beide Namen erscheinen unter **Einstellungen → Agenten → „Zugangsdaten“**, sobald das Plugin geladen ist (sie stammen aus `permissions.secrets`), mit den Hinweisen aus Abschnitt 6j (Einstellung `agentSecrets.enabled`, Umstieg, Transport). Bei `GEMINI_OAUTH_CREDS_JSON` den ganzen Inhalt der Datei einfügen. Ein Wert lässt sich nie anzeigen.
+
+### Einschalten und Agenten wählen
+
+1. Einstellung `agents.gemini.enabled` einschalten.
+2. Im Reiter „Agenten“ eines Projekts bzw. unter „Agenten-Standards“ bei einem Agenten als Plugin `gemini` wählen. Modell: kleine feste Liste (z. B. `gemini-2.5-pro`) oder Freitext; Skills und Subagents kann das Plugin nicht, MCP-Server nur per stdio.
+3. Ausschalten blendet Gemini nur in der Auswahl aus und verhindert neue Speicherungen; laufende oder gespeicherte Agenten werden nicht angefasst.
+
+### Netz-Allowlist
+
+Das Manifest erlaubt `generativelanguage.googleapis.com` (API-Schlüssel) sowie `cloudcode-pa.googleapis.com` und `oauth2.googleapis.com` (Konto). Diese Hosts sind **geraten**. Fehlen weitere (z. B. `accounts.google.com`, Telemetrie, Update-Prüfung), trägt der Betreiber sie in `deploy/.env` bei `QUINE_NETWORK_EXTRA` ein und startet den Worker neu.
+
+### Echten Lauf nachholen
+
+Mit `plugins/agent-gemini/scripts/try-run.ts` lässt sich ein echter Lauf gegen die installierte CLI ausprobieren; was dabei herauskommt, gehört in `VERIFIED.md`.
+
+### Nutzung und Kosten
+
+Angezeigt wird nur, was die CLI ausgibt: **Tokens**. Es gibt keine Kosten in Währung, bei Konto-Anmeldung ohnehin nicht. Kontingente und Abrechnung liegen beim Anbieter.
+
 ## 6b. Anmeldung mit eigenen Benutzern (auth-local)
 
 Für Umgebungen ohne GitHub (Entscheidung 0023). Das Plugin hat keine Secrets und wird deshalb nur aktiv, wenn es eingeschaltet ist: in `<QUINE_DATA_DIR>/plugins.json` (oder über die Plugin-Seite der Web-UI)
