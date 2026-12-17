@@ -8,14 +8,14 @@ const PLAN = JSON.stringify({ summary: "Plan", steps: ["a"], files: [], tests: [
 const SHA = "a".repeat(40);
 
 /** Ausgabe der Befehle `bash -c` in der Reihenfolge der Scorecard: git rev-parse, Lint, Audit, git diff (Doku) */
-function outputs(n: number): { lines?: string[]; code?: number } {
+function outputs(n: number, title = ""): { lines?: string[]; code?: number } {
   if (n === 1) return { lines: [SHA] };
   if (n === 2) return { lines: ["src/a.ts warning: x", "src/b.ts error TS1: y"], code: 1 };
-  if (n === 3) return { lines: [JSON.stringify({ advisories: { "1": { id: 1, module_name: "lodash", severity: "high" } } })], code: 1 };
+  if (n === 3) return { lines: [JSON.stringify({ advisories: { "1": { id: 1, module_name: "lodash", severity: "high", title } } })], code: 1 };
   return { lines: ["apps/web/a.ts"] };
 }
 
-async function build(settings: Record<string, unknown>, opts: { ok?: boolean; fetch?: typeof fetch; checksEnforce?: boolean } = {}) {
+async function build(settings: Record<string, unknown>, opts: { ok?: boolean; fetch?: typeof fetch; checksEnforce?: boolean; auditTitle?: string } = {}) {
   let calls = 0;
   const s = await createStack({
     server: { maxAttempts: 1 },
@@ -32,7 +32,7 @@ async function build(settings: Record<string, unknown>, opts: { ok?: boolean; fe
         yield { type: "done", ok: opts.ok ?? true, summary: opts.ok === false ? "rot" : "Umgesetzt" };
       },
     },
-    sandbox: { gitStatus: " M src/a.ts\0", checks: () => outputs(++calls) },
+    sandbox: { gitStatus: " M src/a.ts\0", checks: () => outputs(++calls, opts.auditTitle) },
   });
   const p = await s.project({ automation: "autopilot" });
   if (Object.keys(settings).length > 0) expect((await s.api("PATCH", `/api/projects/${p.id}/settings`, settings)).status).toBe(200);
@@ -59,6 +59,19 @@ describe("Im Job: Qualitäts-Scorecard", () => {
     expect(ids).toEqual(expect.arrayContaining(["lint", "audit", "docs"]));
     expect(view.quality?.checks.find((c) => c.id === "lint")?.value).toBe(2);
     expect(view.quality?.checks.find((c) => c.id === "docs")?.status).toBe("red");
+  });
+
+  it("Rohausgabe des Audit-Befehls geht geschwärzt an den Server; der Server parst sie", async () => {
+    // Beispiel-Token nur zur Laufzeit zusammensetzen
+    const token = ["gh", "p_", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"].join("");
+    const { s, t } = await build({ ...ON, "quality.audit.format": "npm-audit" }, { auditTitle: token });
+    const req = s.requests.find((r) => r.path.endsWith("/scorecard"));
+    const body = JSON.stringify(req?.body);
+    expect(body).toContain('"format":"npm-audit"');
+    expect(body).toContain("lodash");
+    expect(body).not.toContain(token);
+    const view = (await s.api("GET", `/api/tasks/${t.id}`)).json as { quality?: { checks: { id: string; status: string; value?: number }[] } };
+    expect(view.quality?.checks.find((c) => c.id === "audit")).toMatchObject({ value: 1 });
   });
 
   it("aus (Standard): kein Befehl, kein Aufruf", async () => {

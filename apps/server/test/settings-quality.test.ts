@@ -28,6 +28,13 @@ describe("Einstellungen quality.*", () => {
     expect(def("quality.timeoutMinutes").schema.safeParse(0).success).toBe(false);
   });
 
+  it("quality.audit.format: Auswahl der Audit-Parser, Standard npm-audit (wie bisher), Ungültiges wird abgelehnt", () => {
+    const d = def("quality.audit.format");
+    expect(d).toMatchObject({ type: "choice", scope: "project", section: "quality", default: "npm-audit", options: ["composer-audit", "npm-audit", "osv"] });
+    for (const v of ["composer-audit", "npm-audit", "osv"]) expect(d.schema.safeParse(v).success).toBe(true);
+    for (const v of ["yarn", "", 1, null]) expect(d.schema.safeParse(v).success).toBe(false);
+  });
+
   it("quality.bundle.paths prüft die Muster wie artifacts.paths", () => {
     const d = def("quality.bundle.paths");
     expect(d.schema.safeParse("dist/**\nbuild/*.js").success).toBe(true);

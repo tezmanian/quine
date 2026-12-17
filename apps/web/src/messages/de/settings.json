@@ -909,7 +909,16 @@
     },
     "quality_audit_command": {
       "label": "Sicherheits-Scan: Befehl",
-      "description": "Shell-Befehl mit JSON-Ausgabe im Format von pnpm audit --json. Leer = Prüfung übersprungen. Läuft nur in der Sandbox, ohne Zugangsdaten."
+      "description": "Shell-Befehl mit JSON-Ausgabe im Format der Einstellung quality.audit.format. Leer = Prüfung übersprungen. Läuft nur in der Sandbox, ohne Zugangsdaten."
+    },
+    "quality_audit_format": {
+      "label": "Sicherheits-Scan: Format",
+      "description": "Format der Ausgabe des Befehls. Die Scorecard liest sie mit denselben Parsern wie die Audit-Automatisierungen. Unlesbare Ausgabe zählt als nicht ausgeführt, nie als keine Befunde. Bei einem Wechsel wird der Stand von main neu aufgenommen.",
+      "options": {
+        "composer-audit": "composer audit",
+        "npm-audit": "npm audit / pnpm audit",
+        "osv": "OSV-Scanner"
+      }
     },
     "quality_docs_level": {
       "label": "Doku: Stufe",
