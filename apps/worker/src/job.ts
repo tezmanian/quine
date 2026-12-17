@@ -26,7 +26,7 @@ import { detectE2e } from "./e2e.js";
 import { MAX_CODEOWNERS_BYTES, parseCodeowners, summarizeRules } from "@quine/core";
 import { LEARNINGS_PATH, MAX_LEARNINGS_BYTES, parseLearnings, type LearningRule } from "./learnings.js";
 import { proposeLearnings } from "./learnings-push.js";
-import { ANALYSIS_FILE, ANSWERS_FILE, LEARNINGS_RESULT_FILE, MAX_ANALYSIS_BYTES, analyzerPrompt, MAX_ANSWERS_BYTES, answererPrompt, learnerPrompt, planCheckGapsPrompt, planCheckInstruction, MAX_CHECKED_NOTE, MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, PLAN_REVIEW_FILE, PROMPTS_DIR, QUESTIONS_FILE, REVIEW_FILE, checklistProblem, checksFixPrompt, ciFilesNote, conflictPrompt, criticAssignment, neutralizeData, planReviewReport, planReviewSchema, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, unknownChecklistKeys, type PlanResult, type PromptRole, type ReviewPlanCheckInfo, type ReviewPreviewInfo, type RoleParts, type SetupState } from "./prompts.js";
+import { ANALYSIS_FILE, ANSWERS_FILE, LEARNINGS_RESULT_FILE, MAX_ANALYSIS_BYTES, analyzerPrompt, MAX_ANSWERS_BYTES, answererPrompt, learnerPrompt, planCheckGapsPrompt, planCheckInstruction, MAX_CHECKED_NOTE, MAX_REPO_PROMPT_BYTES, NEEDS_PLAN_FILE, PLAN_FILE, PLAN_REVIEW_FILE, PROMPTS_DIR, QUESTIONS_FILE, REVIEW_FILE, checklistProblem, checksFixPrompt, ciFilesNote, conflictPrompt, criticAssignment, neutralizeData, planReviewReport, planReviewSchema, planSchema, promptFor, reviewReport, reviewSchema, repoPromptPath, unknownChecklistKeys, type PlanResult, type PromptRole, type ReviewDeltaInfo, type ReviewPlanCheckInfo, type ReviewPreviewInfo, type RoleParts, type SetupState } from "./prompts.js";
 import { finishMerge, startMerge, type MergeEnv, type MergeStart } from "./merge.js";
 import { mergeCiHolds, type CiHold } from "./ci-files.js";
 import { MAX_PLAN_CHECK_BYTES, PLAN_CHECK_FILE, gapTextDe, normalizePlanPath, parsePlanCheck, planCheckItems, type PlanCheckItem, type PlanCheckReport } from "./plan-check.js";
@@ -724,7 +724,7 @@ export class JobRun {
   }
 
   /** `claim.review` mit der Vorschau für den Prompt (ohne Vorschau unverändert) */
-  private reviewForPrompt(): { base: string; headSha: string; ci?: { runs: { name: string; status: string; conclusion?: string }[] } | undefined; preview?: ReviewPreviewInfo; planCheck?: ReviewPlanCheckInfo | undefined } | undefined {
+  private reviewForPrompt(): { base: string; headSha: string; delta?: ReviewDeltaInfo | undefined; ci?: { runs: { name: string; status: string; conclusion?: string }[] } | undefined; preview?: ReviewPreviewInfo; planCheck?: ReviewPlanCheckInfo | undefined } | undefined {
     const review = this.result.claim.review;
     if (!review) return undefined;
     const { preview: _drop, ...rest } = review;
