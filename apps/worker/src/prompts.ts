@@ -78,7 +78,7 @@ export const REVIEW_CHECKLIST = [
   { key: "vorgaben", text: "Approval guidelines: Is every guideline from the approval met? (Without guidelines: ok=true with the note \"no guidelines\")" },
   { key: "tests", text: "Tests: Do they cover the new branches, including the error cases, and do they really check something?" },
   { key: "technik", text: "Technical: time/time zone/clock, concurrency/ties, permissions/secrets, configuration/deploy (new environment variables also in deploy/ and .env.example)" },
-  { key: "doku", text: "Docs: Do SPEC.md and ARCHITECTURE.md match the changed behavior?" },
+  { key: "doku", text: "Docs: Do SPEC.md and ARCHITECTURE.md (including the topic files they link to) match the changed behavior?" },
   {
     key: "behavior",
     text: "Behavior: Play the changed behavior through. For EACH changed function, walk through at least one concrete case (input and result) and write it in the note. Cover edge cases, fallback values, error paths, empty/invalid input, time zone/language, and concurrent flows. A note that only says \"looks fine\" is not enough.",
@@ -1446,7 +1446,7 @@ export function planReviewPrompt(
     guidance,
     setupNote(setup, "agent", "readonly"),
     "",
-    "Look at the project (SPEC.md, ARCHITECTURE.md, AGENTS.md, docs/decisions/, the affected files) and review the plan against this list:",
+    "Look at the project (SPEC.md, ARCHITECTURE.md and the topic files they link to, AGENTS.md, docs/decisions/, the affected files) and review the plan against this list:",
     "- Scope: Does the plan fit the ticket, without anything unnecessary and without gaps?",
     "- Rules: Does it respect decisions, AGENTS.md as well as SPEC.md and ARCHITECTURE.md?",
     "- Tests: Are tests planned, and do they cover the change?",
