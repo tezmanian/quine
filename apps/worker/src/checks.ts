@@ -24,6 +24,8 @@ export interface ChecksRun {
   tail: string;
   /** Die Ausgabe sieht nach nicht erreichbarer Registry aus */
   registryUnreachable: boolean;
+  /** Der Anfang der Ausgabe wurde abgeschnitten (mehr als `TAIL_CHARS`); `tail` ist unvollständig. Fehlt bei älteren Aufrufern. */
+  truncated?: boolean;
 }
 
 const REGISTRY_PATTERNS = [
@@ -59,10 +61,13 @@ export function lastLines(text: string, max: number = FAILURE_TAIL_LINES): strin
     .map((l) => (l.length > MAX_LINE_CHARS ? `${l.slice(0, MAX_LINE_CHARS - 1)}…` : l));
 }
 
-function keepTail(parts: string[], size: { n: number }, add: string): void {
+function keepTail(parts: string[], size: { n: number; cut?: boolean }, add: string): void {
   parts.push(add);
   size.n += add.length + 1;
-  while (size.n > TAIL_CHARS && parts.length > 1) size.n -= (parts.shift() ?? "").length + 1;
+  while (size.n > TAIL_CHARS && parts.length > 1) {
+    size.n -= (parts.shift() ?? "").length + 1;
+    size.cut = true;
+  }
 }
 
 export async function runChecks(
@@ -91,7 +96,7 @@ export async function runChecks(
   else options.signal?.addEventListener("abort", onAbort, { once: true });
 
   const parts: string[] = [];
-  const size = { n: 0 };
+  const size: { n: number; cut?: boolean } = { n: 0 };
   let live = 0;
   let hint = false;
   let registry = false;
@@ -126,6 +131,7 @@ export async function runChecks(
       durationMs: Date.now() - started,
       tail: tail.length > TAIL_CHARS ? tail.slice(-TAIL_CHARS) : tail,
       registryUnreachable: registry,
+      truncated: size.cut === true || tail.length > TAIL_CHARS || stderr.length > TAIL_CHARS,
     };
   } finally {
     clearTimeout(timer);
