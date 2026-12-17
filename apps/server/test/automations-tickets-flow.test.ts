@@ -55,7 +55,8 @@ describe("Automatisierung audit: Tickets über die Verdrahtung (Server, Registry
     expect(value("automations.audit.milestone")).toBe("");
     expect(value("automations.audit.quineLabel")).toBe(false);
     const run = await runOnce(h, projectId, id, report(["GHSA-1111-2222-3333", "critical", "lodash"]));
-    expect(run).toMatchObject({ status: "ok", findings: { total: 1 }, ticketsCreated: 0 });
+    expect(run).toMatchObject({ status: "ok", findingCounts: { total: 1 }, ticketsCreated: 0 });
+    expect(Array.isArray(run.findings)).toBe(true); // Liste, wie AutomationRunView der Web-UI
     expect(h.tracker.created ?? []).toEqual([]);
   });
 

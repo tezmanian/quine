@@ -228,10 +228,10 @@ export interface AutomationRun {
   output: string;
   outputTruncated: boolean;
   finishedAt: string;
-  /** Typ `audit` (Baustein B): Zahl der Befunde, insgesamt und nach Schweregrad */
-  findings?: { total: number; bySeverity: Record<Severity, number> };
-  /** Typ `audit`: die Befunde, höchster Schweregrad zuerst, auf `MAX_RUN_FINDINGS` gekürzt (Lauf-Protokoll) */
-  findingList?: Finding[];
+  /** Typ `audit` (Baustein B): die Befunde, höchster Schweregrad zuerst, auf `MAX_RUN_FINDINGS` gekürzt (Liste, wie `AutomationRunView.findings` der Web-UI) */
+  findings?: Finding[];
+  /** Typ `audit`: Zahl aller Befunde (auch der gekürzten), insgesamt und nach Schweregrad */
+  findingCounts?: { total: number; bySeverity: Record<Severity, number> };
   ticketsCreated?: number;
   ticketsUpdated?: number;
   ticketsResolved?: number;
@@ -255,7 +255,23 @@ const findingSchema = z.object({
   note: z.string().optional(),
 });
 
-const runSchema = z.object({
+const findingCountsSchema = z.object({ total: z.number().int(), bySeverity: z.record(z.enum(SEVERITIES), z.number().int()) as unknown as z.ZodType<Record<Severity, number>> });
+
+/** Ältere Form (`findings` = Zahlen-Objekt, `findingList` = Liste) wird auf `findingCounts`/`findings` abgebildet */
+function migrateRun(raw: unknown): unknown {
+  if (typeof raw !== "object" || raw === null) return raw;
+  const r = { ...(raw as Record<string, unknown>) };
+  const oldCounts = typeof r.findings === "object" && r.findings !== null && !Array.isArray(r.findings);
+  if ("findingList" in r || oldCounts) {
+    if (oldCounts && r.findingCounts === undefined) r.findingCounts = r.findings;
+    if (Array.isArray(r.findingList)) r.findings = r.findingList;
+    else if (oldCounts) delete r.findings;
+    delete r.findingList;
+  }
+  return r;
+}
+
+const runSchema = z.preprocess(migrateRun, z.object({
   id: z.string(),
   automationId: z.string(),
   trigger: z.enum(["schedule", "after-merge", "manual"]),
@@ -267,14 +283,14 @@ const runSchema = z.object({
   outputTruncated: z.boolean(),
   finishedAt: z.string(),
   // Baustein B: optional, damit Läufe aus Baustein A lesbar bleiben
-  findings: z.object({ total: z.number().int(), bySeverity: z.record(z.enum(SEVERITIES), z.number().int()) as unknown as z.ZodType<Record<Severity, number>> }).optional(),
-  findingList: z.array(findingSchema).optional(),
+  findings: z.array(findingSchema).optional(),
+  findingCounts: findingCountsSchema.optional(),
   ticketsCreated: z.number().int().optional(),
   ticketsUpdated: z.number().int().optional(),
   ticketsResolved: z.number().int().optional(),
   skipped: z.object({ overCap: z.number().int(), belowMin: z.number().int() }).optional(),
   notes: z.array(z.string()).optional(),
-});
+}));
 
 /** Zustand der Auslöser je Automatisierung (in der Datei, nicht im Arbeitsspeicher: neustartfest und doppelstartsicher) */
 export interface TriggerState {
@@ -762,8 +778,8 @@ export class Automations {
   private auditFields(found: readonly Finding[], tickets: TicketResult | undefined): Partial<AutomationRun> {
     const sorted = [...found].sort((a, b) => severityRank(b.severity) - severityRank(a.severity));
     return {
-      findings: { total: found.length, bySeverity: countBySeverity(found) },
-      findingList: sorted.slice(0, MAX_RUN_FINDINGS),
+      findings: sorted.slice(0, MAX_RUN_FINDINGS),
+      findingCounts: { total: found.length, bySeverity: countBySeverity(found) },
       ...(tickets
         ? {
             ticketsCreated: tickets.created,

@@ -237,8 +237,8 @@ describe("Typ audit: Befunde und Tickets (Baustein B)", () => {
     await t.service.complete({ projectId: PROJECT, runId: "r1", automationId: a.id, raw: raw({ exitCode: 1, output: report(["GHSA-1111-2222-3333", "critical"], ["GHSA-4444-5555-6666", "low"]) }) });
     const [run] = await t.service.runs(PROJECT, a.id);
     expect(run).toMatchObject({ status: "ok", exitCode: 1, ticketsCreated: 2, ticketsUpdated: 1, ticketsResolved: 0, skipped: { overCap: 1, belowMin: 3 }, notes: ["Vermerk"] });
-    expect(run?.findings).toEqual({ total: 2, bySeverity: { low: 1, moderate: 0, high: 0, critical: 1 } });
-    expect(run?.findingList?.map((f) => f.advisoryId)).toEqual(["GHSA-1111-2222-3333", "GHSA-4444-5555-6666"]); // höchster Schweregrad zuerst
+    expect(run?.findingCounts).toEqual({ total: 2, bySeverity: { low: 1, moderate: 0, high: 0, critical: 1 } });
+    expect(run?.findings?.map((f) => f.advisoryId)).toEqual(["GHSA-1111-2222-3333", "GHSA-4444-5555-6666"]); // höchster Schweregrad zuerst
     expect(s.calls).toHaveLength(1);
     const entry = t.audits.find((x) => x.action === "automation.tickets");
     expect(entry?.detail).toBe("findings=2; created=2; updated=1; resolved=0; overCap=1; belowMin=3");
@@ -254,8 +254,44 @@ describe("Typ audit: Befunde und Tickets (Baustein B)", () => {
     expect(s.calls[0]?.findings).toHaveLength(200);
     const [run] = await t.service.runs(PROJECT, a.id);
     expect(run?.outputTruncated).toBe(true);
-    expect(run?.findings?.total).toBe(200);
-    expect(run?.findingList).toHaveLength(50);
+    expect(run?.findingCounts?.total).toBe(200);
+    expect(run?.findings).toHaveLength(50);
+  });
+
+  it("findings ist eine Liste (Vertrag mit AutomationRunView der Web-UI), die Zahlen stehen in findingCounts", async () => {
+    const t = make({ tickets: spy().tickets });
+    const a = await start(t);
+    await t.service.complete({ projectId: PROJECT, runId: "r1", automationId: a.id, raw: raw({ output: report(["GHSA-1111-2222-3333", "low"], ["GHSA-4444-5555-6666", "critical"]) }) });
+    const [run] = await t.service.runs(PROJECT, a.id);
+    expect(Array.isArray(run?.findings)).toBe(true);
+    const sorted = [...(run?.findings ?? [])]; // wie sortFindings der Web-UI: Spread darf nicht werfen
+    expect(sorted.map((f) => f.severity)).toEqual(["critical", "low"]);
+    for (const f of sorted) expect(Object.keys(f)).toEqual(expect.arrayContaining(["package", "version", "severity", "advisoryId"]));
+    expect(run?.findingCounts).toMatchObject({ total: 2 });
+  });
+
+  it("ältere gespeicherte Läufe (findings als Zahlen-Objekt, findingList) bleiben lesbar und werden abgebildet", async () => {
+    const t = make();
+    const a = await t.service.create(PROJECT, input(), "u");
+    const finding = { package: "x", version: "1.0.0", severity: "high", advisoryId: "GHSA-1111-2222-3333" };
+    const base = { automationId: a.id, trigger: "manual", status: "ok", exitCode: 0, durationMs: 1, output: "", outputTruncated: false, finishedAt: "2026-12-16T10:00:00.000Z" };
+    const counts = { total: 1, bySeverity: { low: 0, moderate: 0, high: 1, critical: 0 } };
+    const runs = [
+      { id: "old1", ...base, findings: counts, findingList: [finding] },
+      { id: "old2", ...base, findings: counts },
+      { id: "old3", ...base },
+    ];
+    const { mkdirSync, writeFileSync } = await import("node:fs");
+    mkdirSync(join(t.dir, "projects", PROJECT), { recursive: true });
+    writeFileSync(join(t.dir, "projects", PROJECT, "automation-runs.json"), JSON.stringify({ version: 1, runs, state: {} }));
+    const read = await t.service.runs(PROJECT, a.id);
+    expect(read).toHaveLength(3);
+    const byId = Object.fromEntries(read.map((r) => [r.id, r]));
+    expect(byId["old1"]?.findings).toEqual([finding]);
+    expect(byId["old1"]?.findingCounts).toEqual(counts);
+    expect(byId["old2"]?.findings).toBeUndefined();
+    expect(byId["old2"]?.findingCounts).toEqual(counts);
+    expect(byId["old3"]?.findings).toBeUndefined();
   });
 
   it.each([
@@ -314,7 +350,7 @@ describe("Typ audit: Befunde und Tickets (Baustein B)", () => {
     const a = await start(t);
     await t.service.complete({ projectId: PROJECT, runId: "r1", automationId: a.id, raw: raw({ output: report(["GHSA-1111-2222-3333", "high"]) }) });
     const [run] = await t.service.runs(PROJECT, a.id);
-    expect(run).toMatchObject({ status: "ok", findings: { total: 1 }, ticketsCreated: 0 });
+    expect(run).toMatchObject({ status: "ok", findingCounts: { total: 1 }, ticketsCreated: 0 });
     expect(run?.notes?.[0]).toContain("nicht verdrahtet");
   });
 

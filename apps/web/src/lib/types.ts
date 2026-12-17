@@ -1438,7 +1438,7 @@ export interface AutomationView {
   createdBy: string;
 }
 
-/** Befund eines Audit-Laufs (Tabelle der Entscheidung 0047, Abschnitt 3); der Server liefert sie erst mit Baustein B, daher optional */
+/** Befund eines Audit-Laufs (Tabelle der Entscheidung 0047, Abschnitt 3); der Server liefert sie ab Baustein B, daher optional */
 export interface AutomationFindingView {
   package: string;
   version: string;
