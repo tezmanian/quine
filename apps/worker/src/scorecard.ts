@@ -24,7 +24,18 @@ export interface Measure {
   /** Nur `docs`: geänderte Dateien der öffentlichen Oberfläche (API-Routen, Einstellungen, Plugin-SDK, MCP-Tools) */
   surface?: string[];
   detail?: string;
+  /** Nur `audit`: Format der Einstellung `quality.audit.format`; der Server liest damit `output` */
+  format?: AuditFormat;
+  /** Nur `audit`: Rohausgabe (stdout) des Befehls; nicht ausgewertet, der Server parst (Entscheidung 0047). Der Aufrufer schwärzt sie. */
+  output?: string;
+  /** Nur `audit`: Exit-Code des Befehls (≠ 0 ist bei gefundenen Befunden normal) */
+  code?: number;
+  /** Nur `audit`: Die Ausgabe ist unvollständig (zu lang, Anfang abgeschnitten) und darf keine Befundliste sein */
+  truncated?: boolean;
 }
+
+export const AUDIT_FORMATS = ["composer-audit", "npm-audit", "osv"] as const;
+export type AuditFormat = (typeof AUDIT_FORMATS)[number];
 
 export interface QualitySettings {
   enabled: boolean;
@@ -33,10 +44,11 @@ export interface QualitySettings {
   bundleGlobs: string[];
   bundleError?: string;
   auditCommand: string;
+  auditFormat: AuditFormat;
   timeoutMs: number;
 }
 
-export const DEFAULT_QUALITY: QualitySettings = { enabled: false, lintCommand: "", bundleCommand: "", bundleGlobs: [], auditCommand: "pnpm audit --prod --json", timeoutMs: 10 * 60_000 };
+export const DEFAULT_QUALITY: QualitySettings = { enabled: false, lintCommand: "", bundleCommand: "", bundleGlobs: [], auditCommand: "pnpm audit --prod --json", auditFormat: "npm-audit", timeoutMs: 10 * 60_000 };
 
 const text = (v: unknown, fallback: string, max = 1000): string => (typeof v === "string" ? v.slice(0, max).trim() : fallback);
 
@@ -51,6 +63,7 @@ export function parseQuality(values: Record<string, unknown>): QualitySettings {
     bundleGlobs: paths.globs,
     ...(paths.error !== undefined ? { bundleError: paths.error.replace("artifacts.paths", "quality.bundle.paths") } : {}),
     auditCommand: values["quality.audit.command"] === undefined ? DEFAULT_QUALITY.auditCommand : text(values["quality.audit.command"], ""),
+    auditFormat: AUDIT_FORMATS.find((f) => f === values["quality.audit.format"]) ?? DEFAULT_QUALITY.auditFormat,
     timeoutMs: typeof minutes === "number" && Number.isInteger(minutes) && minutes >= 1 && minutes <= 60 ? minutes * 60_000 : DEFAULT_QUALITY.timeoutMs,
   };
 }
@@ -92,39 +105,6 @@ export function countWarnings(output: string): number {
   let n = 0;
   for (const line of output.split(/\r?\n/)) if (/\bwarning\b/i.test(line) || /\berror TS\d+/.test(line)) n++;
   return n;
-}
-
-/**
- * Ausgabe von `pnpm audit --json` (Format `advisories`) bzw. `npm audit --json` (Format `vulnerabilities`) auf
- * `<paket>:<advisory-id>:<schwere>` reduzieren (sortiert, ohne Doppelte). `undefined`, wenn kein JSON erkennbar ist.
- */
-export function parseAudit(raw: string): string[] | undefined {
-  const start = raw.indexOf("{");
-  const end = raw.lastIndexOf("}");
-  if (start < 0 || end <= start) return undefined;
-  let json: unknown;
-  try {
-    json = JSON.parse(raw.slice(start, end + 1));
-  } catch {
-    return undefined;
-  }
-  if (json === null || typeof json !== "object") return undefined;
-  const out = new Set<string>();
-  const obj = json as { advisories?: Record<string, { id?: unknown; github_advisory_id?: unknown; module_name?: unknown; severity?: unknown }>; vulnerabilities?: Record<string, { name?: unknown; severity?: unknown; via?: unknown[] }>; error?: unknown };
-  if (obj.error !== undefined && obj.advisories === undefined && obj.vulnerabilities === undefined) return undefined;
-  for (const [key, a] of Object.entries(obj.advisories ?? {})) {
-    const id = String(a.github_advisory_id ?? a.id ?? key);
-    out.add(`${String(a.module_name ?? "?")}:${id}:${String(a.severity ?? "?")}`);
-  }
-  for (const [name, v] of Object.entries(obj.vulnerabilities ?? {})) {
-    for (const via of v.via ?? []) {
-      if (via !== null && typeof via === "object") {
-        const src = via as { source?: unknown; name?: unknown; severity?: unknown };
-        out.add(`${String(src.name ?? name)}:${String(src.source ?? "?")}:${String(src.severity ?? v.severity ?? "?")}`);
-      }
-    }
-  }
-  return [...out].map((s) => s.slice(0, 200)).sort();
 }
 
 /** Test-, Fixture- und e2e-Dateien sowie Format-/Lint-Konfiguration: ändern kein Verhalten */
@@ -320,15 +300,32 @@ async function measureBundle(input: ScorecardInput): Promise<Measure> {
   return { id: "bundle", state: "ok", value: files.reduce((sum, f) => sum + f.size, 0), detail: `${files.length} Dateien` };
 }
 
+/** Obergrenze der Rohausgabe, die der Worker dem Server schickt (`ChecksRun.tail` hält höchstens 64 KiB) */
+export const MAX_AUDIT_OUTPUT = 90_000;
+/** Hinweis auf Bericht eines Audit-Werkzeugs im stdout (und damit kein reiner Netzfehler) */
+const REPORT_KEYS = /"(?:advisories|vulnerabilities|results)"\s*:/;
+
+/**
+ * Führt den Audit-Befehl aus und meldet die **rohe** stdout-Ausgabe samt Format, Exit-Code und Hinweis „abgeschnitten“ dem Server; der Server
+ * parst sie mit den gemeinsamen Parsern (Entscheidung 0047). Der Worker wertet nichts aus. Kein Netz zur Registry ohne Bericht in stdout:
+ * nicht messbar, nicht rot.
+ */
 async function measureAudit(input: ScorecardInput): Promise<Measure> {
-  const { auditCommand } = input.settings;
+  const { auditCommand, auditFormat } = input.settings;
   if (auditCommand === "") return { id: "audit", state: "skipped", detail: "Kein Befehl eingestellt" };
   const r = await runOne(input, auditCommand);
   if (!r.run) return { id: "audit", state: r.failed ?? "error", ...(r.detail ? { detail: r.detail } : {}) };
-  const items = parseAudit(stdoutOf(r.run.tail));
-  // Kein Netz zur Registry: nicht messbar, nicht rot
-  if (items === undefined) return r.run.registryUnreachable ? { id: "audit", state: "skipped", detail: "Registry nicht erreichbar" } : { id: "audit", state: "error", detail: `Die Ausgabe ist kein Audit-JSON (Code ${r.run.code})` };
-  return { id: "audit", state: "ok", value: items.length, items: items.slice(0, 500) };
+  const out = stdoutOf(r.run.tail);
+  if (r.run.registryUnreachable && !REPORT_KEYS.test(out)) return { id: "audit", state: "skipped", detail: "Registry nicht erreichbar" };
+  const tooLong = out.length > MAX_AUDIT_OUTPUT;
+  return {
+    id: "audit",
+    state: "ok",
+    format: auditFormat,
+    code: r.run.code,
+    output: tooLong ? "" : out,
+    ...(r.run.truncated === true || tooLong ? { truncated: true } : {}),
+  };
 }
 
 async function measureDocs(input: ScorecardInput): Promise<Measure> {
