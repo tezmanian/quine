@@ -1,0 +1,5 @@
+# Subagents Baustein C (Entscheidung 0049): offene Punkte
+
+- **Nicht belegt:** Ob `result.total_cost_usd` und `result.modelUsage` der CLI die Kosten und Tokens der Subagents einschließen. Das braucht einen echten Lauf mit Token und einem Subagent-Aufruf (Messung in `plugins/agent-claude-code/VERIFIED.md`, Abschnitt „Baustein C“). Das Fixture `subagent-result.jsonl` ist nachgebaut und belegt nur die Übersetzung. Bis dahin bleibt `capabilities.subagents = false`.
+- **Kostengrenze (0035):** Im Code gibt es nur die Anzeige der Kosten (`run-usage.ts`), keine erzwingende Grenze. Es wurde deshalb keine Einstellung gebaut. Frage: Soll die Grenze (0035) als eigener Baustein kommen? Sobald sie existiert, soll sie auf `costUsd` einschließlich Subagents gelten, erst nach dem Beleg oben.
+- **Übersetzung:** `usage.tokens` ist die größere der Summen aus `result.usage` und `result.modelUsage` (nie addiert, Hauptlauf steht in beiden). Das Live-Log meldet einmal „Subagents: …“, wenn ein Subagent lief (`parent_tool_use_id` oder nicht abgelehnter `Agent`/`Task`-Aufruf); `parent_tool_use_id` ist nicht gemessen.

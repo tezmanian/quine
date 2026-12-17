@@ -81,6 +81,10 @@ export class StreamTranslator {
   private limit: LimitInfo = { limitHit: false };
   private apiError: string | undefined;
   private done = false;
+  /** Im Strom kam ein Subagent-Aufruf vor (`parent_tool_use_id` oder Werkzeug `Agent`/`Task`); nur für den Hinweis im Live-Log. */
+  private sawSubagent = false;
+  /** Ids der `Agent`/`Task`-Aufrufe; abgelehnte zählen nicht (es lief kein Subagent). */
+  private readonly subagentCalls = new Set<string>();
   /** Aus `system/init`: Version und Modell der CLI */
   version: string | undefined;
   model: string | undefined;
@@ -150,6 +154,7 @@ export class StreamTranslator {
   }
 
   private assistant(e: Json): AgentEvent[] {
+    this.noteParent(e);
     const message = isObject(e["message"]) ? e["message"] : {};
     const content = Array.isArray(message["content"]) ? message["content"] : [];
     const text = content
@@ -176,6 +181,7 @@ export class StreamTranslator {
       } else if (block["type"] === "tool_use") {
         const name = str(block["name"]) ?? "unbekannt";
         const id = str(block["id"]);
+        if ((name === "Agent" || name === "Task") && id !== undefined) this.subagentCalls.add(id);
         if (id !== undefined) this.pending.set(id, { name, input: block["input"], startedAt: Date.now() });
         // MCP-Aufrufe (Entscheidung 0037): Server und Werkzeug ins Live-Log, nie die Argumente (können Zugangsdaten enthalten)
         const mcp = parseMcpTool(name);
@@ -185,7 +191,13 @@ export class StreamTranslator {
     return events;
   }
 
+  /** `parent_tool_use_id` (Nachricht eines Subagents) ist nicht gemessen; nur tolerant gelesen. */
+  private noteParent(e: Json): void {
+    if (str(e["parent_tool_use_id"]) !== undefined) this.sawSubagent = true;
+  }
+
   private user(e: Json): AgentEvent[] {
+    this.noteParent(e);
     const message = isObject(e["message"]) ? e["message"] : {};
     const content = Array.isArray(message["content"]) ? message["content"] : [];
     const events: AgentEvent[] = [];
@@ -233,13 +245,24 @@ export class StreamTranslator {
       const n = num(v);
       return Number.isFinite(n) && n > 0 ? n : 0;
     };
-    const tokens =
+    const usageTokens =
       count(usage["input_tokens"]) +
       count(usage["output_tokens"]) +
       count(usage["cache_read_input_tokens"]) +
       count(usage["cache_creation_input_tokens"]);
     const costUsd = nonNegative(e["total_cost_usd"]);
     const models = readModels(e["modelUsage"]);
+    // `usage` kann nur den Hauptlauf zeigen; `modelUsage` führt je Modell auch die der Subagents. Nie addieren
+    // (der Hauptlauf steht in beiden Feldern), sondern die größere Summe nehmen (Entscheidung 0049, Baustein C).
+    const modelTokens = models.reduce((sum, m) => sum + (m.input ?? 0) + (m.output ?? 0) + (m.cacheRead ?? 0) + (m.cacheWrite ?? 0), 0);
+    const tokens = Math.max(usageTokens, modelTokens);
+    const deniedIds = new Set([...this.denied, ...denials.map((d) => str(d["tool_use_id"]) ?? "")]);
+    if (this.sawSubagent || [...this.subagentCalls].some((id) => !deniedIds.has(id))) {
+      events.push({
+        type: "message",
+        text: "Subagents: Verbrauch aus dem Ergebnis der CLI (modelUsage, total_cost_usd) übernommen; ob die CLI Subagents dort einschließt, ist nicht belegt (VERIFIED.md)",
+      });
+    }
     // Kosten 0 ohne Tokens und Modelle (fehlgeschlagener Lauf) sind keine Meldung wert.
     if (tokens > 0 || (costUsd !== undefined && costUsd > 0) || models.length > 0) {
       events.push({
