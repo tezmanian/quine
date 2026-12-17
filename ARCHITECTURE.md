@@ -32,6 +32,7 @@ Die Architektur steht nach Themen in `docs/architecture/`, eine Datei je Thema.
 - [apps/server: MCP-Zugang (Entscheidung 0032, Bausteine A und B)](docs/architecture/apps-server-mcp-zugang.md)
 - [apps/server: Projektwissen (Entscheidung 0033, Bausteine A und B)](docs/architecture/apps-server-projektwissen.md)
 - [apps/server: Review in Quine (`review-diff.ts`, Reiter „Änderungen“)](docs/architecture/apps-server-review-in-quine.md)
+- [apps/server: Review erst nach fertiger CI (`review.waitForCi`)](docs/architecture/apps-server-review-nach-ci.md)
 - [apps/server: Ticket-Status-Abgleich (`ticket-status-sync.ts`)](docs/architecture/apps-server-ticket-status-abgleich.md)
 - [apps/server: Tracker-Erweiterungen (`tracker-extensions.ts`)](docs/architecture/apps-server-tracker-erweiterungen.md)
 - [apps/server: Zugangsdaten der Agenten aus dem Tresor (Entscheidung 0048, Baustein A)](docs/architecture/apps-server-zugangsdaten-der-agenten-aus-dem-tresor.md)

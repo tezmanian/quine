@@ -160,6 +160,8 @@ export interface ReviewSource {
   enabled(projectId: Id): boolean;
   /** Der Commit, der für die Aufgabe noch geprüft werden soll */
   pendingCommit(taskId: Id): Promise<string | undefined>;
+  /** Wie `pendingCommit`, aber mit Sperre bis die CI fertig ist (`review.waitForCi`); ohne: `pendingCommit` */
+  reviewCommit?(task: Task): Promise<string | undefined>;
 }
 
 /**
@@ -378,7 +380,7 @@ export class Scheduler {
         if (!source) continue;
         const project = await tx.projects.get(task.projectId);
         if (!project || !source.enabled(project.id)) continue;
-        const commit = await source.pendingCommit(task.id);
+        const commit = await (source.reviewCommit ? source.reviewCommit(task) : source.pendingCommit(task.id));
         if (commit !== undefined) pending.push({ task, kind, commit });
       }
     }

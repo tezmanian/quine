@@ -453,6 +453,19 @@
       "label": "Zeitgrenze der Tests im Review (Minuten)",
       "description": "Dauert der Testlauf im Review länger, bricht der Worker ihn ab; das Ergebnis lautet dann „Zeitgrenze erreicht“. Gespeichert wird in Minuten."
     },
+    "review_waitForCi": {
+      "label": "Review erst nach fertiger CI",
+      "description": "Nicht warten (Standard): Das Review startet gleich nach dem Push, auch wenn die CI noch läuft. Auf fertige CI warten: Das Review startet, sobald alle Checks des Kopfes abgeschlossen sind, und bekommt das Ergebnis je Job. Auf grüne CI warten: Zusätzlich startet bei roter CI kein Review; zuerst läuft die CI-Reparatur, das Review kommt erst für den grünen Kopf. Meldet die CI keine Checks, wartet das Review nur kurz (2 Minuten nach dem Push). Nach `review.waitForCiMinutes` läuft es in jedem Fall, mit dem Vermerk „CI nicht fertig“.",
+      "options": {
+        "off": "Nicht warten",
+        "green": "Auf grüne CI warten",
+        "done": "Auf fertige CI warten"
+      }
+    },
+    "review_waitForCiMinutes": {
+      "label": "Höchste Wartezeit auf die CI vor dem Review (Minuten)",
+      "description": "Gilt nur bei `review.waitForCi` ≠ Nicht warten: Ist die CI nach dieser Zeit seit dem Push nicht fertig (bzw. nicht grün), läuft das Review trotzdem; der Reviewer vermerkt „CI nicht fertig“. Gespeichert wird in Minuten."
+    },
     "review_fixRounds": {
       "label": "Nachbesserungsrunden nach Review",
       "description": "Gilt bei „Befunde direkt nachbessern“ und bei „Review „Changes requested“ = Automatisch“: Höchstens so viele Nachbesserungen je Aufgabe, die der Review-Agent auslöst. Bleiben danach wichtige Befunde, kommentiert Quine im Pull Request und die Aufgabe bleibt in der Prüfung. Die Runden zählen bei den Nachbesserungen je Aufgabe mit. Ein Änderungswunsch oder /quine-Auftrag von einem Menschen setzt den Zähler zurück. 0 = der Review-Agent löst keine Nachbesserung aus (nur Kommentar)."
