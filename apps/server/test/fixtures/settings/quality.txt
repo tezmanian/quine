@@ -9,5 +9,6 @@ quality.bundle.paths
 quality.bundle.maxGrowthPercent
 quality.audit.level
 quality.audit.command
+quality.audit.format
 quality.docs.level
 quality.timeoutMinutes

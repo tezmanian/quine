@@ -1,4 +1,5 @@
 import type { Id, Logger, Project, ScmProvider, Task } from "@quine/plugin-sdk";
+import { parseAudit, type AuditFormat, type Finding } from "./audit-parsers.js";
 import { REGISTRY, type BoolSettingDef, type ChoiceSettingDef, type IntSettingDef, type SettingsService } from "./settings.js";
 import { CHECK_IDS, measureSchema, type Baseline, type CheckId, type Evaluated, type Level, type Measure, type QualityStore, type StoredResult } from "./quality-store.js";
 import { neutralize, withMarker } from "./ticket-comment.js";
@@ -25,6 +26,32 @@ export interface RuleOptions {
 }
 
 const NO_CHANGE = "keine Verhaltensänderung";
+const AUDIT_REBASE = "Der Stand von main stammt aus einem anderen Schlüsselformat (Format gewechselt oder Stand aus der Zeit vor quality.audit.format); er wird mit dem nächsten Merge neu aufgenommen, bis dahin kein Vergleich";
+
+/** Befund → Vergleichsschlüssel `<paket>:<advisory-id>:<schwere>` (höchstens 200 Zeichen, wie `Measure.items`) */
+export const auditKey = (f: Pick<Finding, "package" | "advisoryId" | "severity">): string => `${f.package}:${f.advisoryId}:${f.severity}`.slice(0, 200);
+
+/**
+ * Liest die Rohausgabe der Audit-Messung mit dem Parser des Formats (Entscheidung 0047, Baustein D) und macht daraus den Rohwert
+ * mit Schlüsseln. Unlesbare, abgeschnittene oder fehlende Ausgabe ist `skipped` mit Grund, nie „0 Befunde“ und nie grün. Der Exit-Code
+ * zählt nicht: Die Werkzeuge melden Befunde mit Code ≠ 0. Ein Rohwert ohne `output` (alter Worker, schon gelesen, übersprungen) bleibt
+ * unverändert; die Rohausgabe wird nie weitergereicht.
+ */
+export function resolveAudit(m: Measure, format: AuditFormat): Measure {
+  const { output, code, truncated, ...rest } = m;
+  if (m.id !== "audit" || m.state !== "ok" || output === undefined) return rest;
+  if (truncated === true) return { id: "audit", state: "skipped", detail: "Die Ausgabe des Audit-Befehls war zu lang und wurde abgeschnitten; sie gilt nicht als Befundliste" };
+  const parsed = parseAudit(format, output);
+  if (!parsed.ok) return { id: "audit", state: "skipped", detail: `Die Ausgabe ist nicht im Format ${format} lesbar (${parsed.reason}${code !== undefined ? `, Code ${code}` : ""}); Prüfung nicht ausgeführt`.slice(0, 500) };
+  const items = [...new Set(parsed.findings.map(auditKey))].sort();
+  const total = parsed.findings.length + parsed.dropped;
+  return { id: "audit", state: "ok", format, value: total, items, ...(parsed.dropped > 0 ? { detail: `${parsed.dropped} weitere Befunde nicht einzeln verglichen` } : {}) };
+}
+
+/** Rohwerte des Workers für die Bewertung vorbereiten: nur die Audit-Messung wird gelesen */
+export function resolveMeasures(measures: readonly Measure[], format: AuditFormat): Measure[] {
+  return measures.map((m) => resolveAudit(m, format));
+}
 
 export type Outcome = Pick<Evaluated, "status" | "value" | "previous" | "detail">;
 
@@ -71,10 +98,14 @@ export function evaluateCheck(id: CheckId, cur: Measure, prev: Measure | undefin
       return { status: ok ? "green" : "red", value: now, previous: old, ...(ok ? {} : { detail: `Größe von ${fmt(old)} auf ${fmt(now)} Bytes gewachsen (erlaubt: ${opts.maxGrowthPercent} %)` }) };
     }
     case "audit": {
-      const known = new Set(prev.items ?? []);
       const items = cur.items ?? [];
+      const value = cur.value ?? items.length;
+      // Schlüssel verschiedener Formate (und des alten Worker-Parsers) sind nicht vergleichbar: erster Vergleich = Neuaufnahme der Basis, nie rot
+      if (cur.format !== prev.format) return { status: "skipped", value, detail: AUDIT_REBASE };
+      const known = new Set(prev.items ?? []);
       const fresh = items.filter((i) => !known.has(i));
-      return { status: fresh.length === 0 ? "green" : "red", value: items.length, previous: (prev.items ?? []).length, ...(fresh.length > 0 ? { detail: `Neue Befunde: ${fresh.slice(0, 5).join(", ")}${fresh.length > 5 ? ` (+${fresh.length - 5})` : ""}` } : {}) };
+      const note = cur.detail !== undefined ? ` (${cur.detail})` : "";
+      return { status: fresh.length === 0 ? "green" : "red", value, previous: prev.value ?? (prev.items ?? []).length, ...(fresh.length > 0 ? { detail: `Neue Befunde: ${fresh.slice(0, 5).join(", ")}${fresh.length > 5 ? ` (+${fresh.length - 5})` : ""}${note}` } : cur.detail !== undefined ? { detail: cur.detail } : {}) };
     }
   }
 }
@@ -121,6 +152,7 @@ const LEVEL_DEFS = Object.fromEntries(CHECK_IDS.map((id) => [id, def<ChoiceSetti
 const TOLERANCE = def<IntSettingDef>("quality.coverage.tolerance");
 const GROWTH = def<IntSettingDef>("quality.bundle.maxGrowthPercent");
 const TIMEOUT = def<IntSettingDef>("quality.timeoutMinutes");
+const AUDIT_FORMAT = def<ChoiceSettingDef>("quality.audit.format");
 
 export type QualityBlocker = { code: "quality-block" | "quality-missing"; text: string };
 
@@ -174,6 +206,11 @@ export class QualityScorecard {
     return out;
   }
 
+  /** Format der Audit-Ausgabe (Einstellung `quality.audit.format`, Standard `npm-audit`) */
+  auditFormat(projectId: Id): AuditFormat {
+    return (AUDIT_FORMAT ? this.deps.settings.resolve(AUDIT_FORMAT, projectId).value : "npm-audit") as AuditFormat;
+  }
+
   private options(projectId: Id): RuleOptions {
     return {
       tolerance: TOLERANCE ? this.deps.settings.resolve(TOLERANCE, projectId).value : 0,
@@ -186,10 +223,10 @@ export class QualityScorecard {
     if (!this.enabled(info.projectId)) return { accepted: 0 };
     // Vom Worker gemessener Stand der Merge-Basis: nur übernehmen, solange der Server noch keinen Stand von main kennt
     if (body.baseline && (await this.baselineNeeded(info.projectId))) {
-      const baseMeasures = parseMeasures(body.baseline.checks);
+      const baseMeasures = resolveMeasures(parseMeasures(body.baseline.checks), this.auditFormat(info.projectId));
       if (baseMeasures.length > 0) await this.deps.store.addBaseline(info.projectId, { sha: body.baseline.sha, at: this.deps.now().toISOString(), measures: baseMeasures });
     }
-    const measures = parseMeasures(body.checks);
+    const measures = resolveMeasures(parseMeasures(body.checks), this.auditFormat(info.projectId));
     const base: Baseline | undefined = await this.deps.store.latestBaseline(info.projectId);
     const behaviorChange = await this.behaviorChangeOf(info.taskId);
     const checks = evaluateAll(measures, base?.measures, this.levels(info.projectId), { ...this.options(info.projectId), ...(behaviorChange !== undefined ? { behaviorChange } : {}) });
