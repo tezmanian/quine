@@ -14,7 +14,7 @@ import { globToRegExp, matchesAny, parseGlobs } from "./glob.js";
 import type { TrackerRegistry } from "./intake.js";
 import { pullRequestTitle, type PullRequestRef, type ScmEntry, type ScmRegistry } from "./pull-requests.js";
 import type { QualityScorecard } from "./quality-scorecard.js";
-import type { ReviewAgent } from "./review-agent.js";
+import { isInvalidReview, type ReviewAgent } from "./review-agent.js";
 import type { ReviewFeedbackIntake } from "./review-feedback.js";
 import { REGISTRY, type BoolSettingDef, type IntSettingDef, type SettingsService, type StringSettingDef } from "./settings.js";
 import { neutralize, withMarker } from "./ticket-comment.js";
@@ -280,7 +280,7 @@ export class AutoMerge {
     if (this.deps.reviewAgent.mode(project.id) !== "off") {
       const review = await this.deps.reviewAgent.reviewFor(task.id, headSha);
       if (!review) return block("review-missing", `Der Review-Agent hat den Commit ${headSha.slice(0, 12)} noch nicht geprüft.`);
-      if (review.notice !== undefined && review.findings.length === 0) return block("review-invalid", "Der Review-Agent hat kein gültiges Ergebnis geliefert; bitte erst ein neues Review abwarten.");
+      if (isInvalidReview(review)) return block("review-invalid", "Der Review-Agent hat kein gültiges Ergebnis geliefert; bitte erst ein neues Review abwarten.");
       const important = review.findings.filter((f) => f.severity === "important").length;
       if (important > 0) return block("review-findings", `Der Review-Agent hat ${important} wichtige ${important === 1 ? "Befund" : "Befunde"} gemeldet.${await this.deps.reviewAgent.limitNote(task.id, project.id)}`);
     }
@@ -413,7 +413,7 @@ export class AutoMerge {
     const { headSha, runs } = await scm.getChecks(project.repoUrl, pr.number);
     const review = await this.deps.reviewAgent.reviewFor(task.id, headSha);
     if (!review) return block("review-missing", `Der Review-Agent hat den Commit ${headSha.slice(0, 12)} noch nicht geprüft.`);
-    if (review.notice !== undefined && review.findings.length === 0) return block("review-invalid", "Der Review-Agent hat kein gültiges Ergebnis geliefert; ohne gültiges Review mergt Quine nicht.");
+    if (isInvalidReview(review)) return block("review-invalid", "Der Review-Agent hat kein gültiges Ergebnis geliefert; ohne gültiges Review mergt Quine nicht.");
     const important = review.findings.filter((f) => f.severity === "important").length;
     if (important > 0) return block("review-findings", `Der Review-Agent hat ${important} wichtige ${important === 1 ? "Befund" : "Befunde"} gemeldet.${await this.deps.reviewAgent.limitNote(task.id, project.id)}`);
 

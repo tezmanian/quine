@@ -877,11 +877,11 @@ describe("review.deltaAfterMerge: eigener Diff statt Dateiliste nach fremdem Kop
   const patch = (line: string, at = 1) => `@@ -${at},2 +${at},3 @@\n kontext\n+${line}\n ende`;
   const diff = (head: string, files: Record<string, string>) => ({ headSha: head, files: Object.entries(files).map(([path, p]) => ({ path, status: "modified", additions: 1, deletions: 0, patch: p })), truncated: false, omittedFiles: 0 });
 
-  async function start(opts: { on?: boolean; withDiff?: boolean } = {}) {
+  async function start(opts: { on?: boolean; withDiff?: boolean; aPatch?: string } = {}) {
     const h = await setup({ scmWithMerge: true, scmWithCompare: true, ...(opts.withDiff === false ? {} : { scmWithDiff: true }) });
     const { t, pr } = await inReview(h, {}, { "review.agent": "advise", "review.deltaAfterMerge": opts.on !== false });
     h.scm.files = { [pr]: ["src/a.ts", "src/b.ts"] };
-    h.scm.diffs = { [pr]: diff(OWN, { "src/a.ts": patch("eigene Zeile A"), "src/b.ts": patch("eigene Zeile B") }) };
+    h.scm.diffs = { [pr]: diff(OWN, { "src/a.ts": opts.aPatch ?? patch("eigene Zeile A"), "src/b.ts": patch("eigene Zeile B") }) };
     await doneReview(h, await h.claim({ kinds: ["review"] }));
     return { h, t, pr };
   }
@@ -921,6 +921,33 @@ describe("review.deltaAfterMerge: eigener Diff statt Dateiliste nach fremdem Kop
     expect(claim?.review?.delta?.changes).toHaveLength(1);
     expect(claim?.review?.delta?.changes[0]).toMatchObject({ file: "src/a.ts" });
     expect(claim?.review?.delta?.changes[0]?.patch).toContain("aufgelöste Zeile A");
+  });
+
+  it("Konfliktlauf mit einem unveränderten und einem geänderten Hunk in derselben Datei: der Claim enthält nur den geänderten Hunk", async () => {
+    const two = (a: string, b: string, atA = 1, atB = 50) => `${patch(a, atA)}\n${patch(b, atB)}`;
+    const { h, pr } = await start({ aPatch: two("Hunk eins", "Hunk zwei") });
+    await merge(h, pr, { "src/a.ts": two("Hunk eins", "aufgelöster Hunk", 20, 90), "src/b.ts": patch("eigene Zeile B") }, ["src/a.ts"]);
+    const claim = await h.claim({ kinds: ["review"] });
+    const changes = claim?.review?.delta?.changes ?? [];
+    expect(changes).toHaveLength(1);
+    expect(changes[0]?.patch).toContain("aufgelöster Hunk");
+    expect(changes[0]?.patch).not.toContain("Hunk eins");
+    expect(changes[0]?.patch).toContain("earlier hunk(s) of this file are no longer present");
+  });
+
+  it("Kette: Übernahme (unveränderter Diff) → Konfliktlauf → Delta-Review gegen die Übernahme", async () => {
+    const { h, t, pr } = await start();
+    await merge(h, pr, { "src/a.ts": patch("eigene Zeile A", 40), "src/b.ts": patch("eigene Zeile B") }, ["src/a.ts"]);
+    expect(reviewState(h).tasks[t.id]).toMatchObject({ reviewed: [OWN, SHA2] });
+    // main bewegt sich erneut, der Konflikt-Merge ändert a.ts
+    const SHA3 = "3".repeat(40);
+    h.scm.diffs = { [pr]: diff(SHA3, { "src/a.ts": patch("aufgelöste Zeile A"), "src/b.ts": patch("eigene Zeile B") }) };
+    h.scm.mainHead = "c".repeat(40);
+    h.scm.compare = { [`${MAIN2}..${"c".repeat(40)}`]: ["src/a.ts"] };
+    checks(h, pr, SHA3, [run(1, "build", "success")]);
+    await poll(h);
+    await poll(h);
+    expect(reviewState(h).tasks[t.id]).toMatchObject({ pending: SHA3, pendingDelta: { base: SHA2 } });
   });
 
   it("eigener Code darüber hinaus geändert (Datei, die main nicht änderte): volles Review ohne Delta", async () => {

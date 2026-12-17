@@ -87,12 +87,31 @@ export function classifyDelta(prev: HunkMap | undefined, now: HunkMap | undefine
   return { kind: "conflict-only", files: diff };
 }
 
-/** Die geänderten Stellen als Daten für den Delta-Review: Patch je abweichender Datei, gekürzt (fremder Text, der Prompt entschärft ihn). */
-export function deltaChanges(diff: Pick<ScmDiff, "files">, files: readonly string[]): DeltaChange[] {
+/**
+ * Die geänderten Stellen als Daten für den Delta-Review: je abweichender Datei nur die Hunks, deren Hash im gemerkten Stand `prev`
+ * nicht (als Multimenge) vorkommt, mit ihren `@@`-Köpfen, gekürzt (fremder Text, der Prompt entschärft ihn). Fielen Hunks weg, steht
+ * am Ende eine Zeile `# N earlier hunk(s) of this file are no longer present`. Ohne Stand: der ganze Patch.
+ */
+export function deltaChanges(diff: Pick<ScmDiff, "files">, files: readonly string[], prev?: HunkMap): DeltaChange[] {
   const out: DeltaChange[] = [];
   let total = 0;
   for (const file of files) {
-    const patch = diff.files.find((f) => f.path === file)?.patch ?? "";
+    const full = diff.files.find((f) => f.path === file)?.patch ?? "";
+    let patch = full;
+    if (prev !== undefined) {
+      const left = new Map<string, number>();
+      for (const h of prev[file] ?? []) left.set(h, (left.get(h) ?? 0) + 1);
+      const kept: string[] = [];
+      for (const hunk of splitHunks(full)) {
+        const hash = hunkHash(hunk);
+        const n = left.get(hash) ?? 0;
+        if (n > 0) left.set(hash, n - 1);
+        else kept.push(...hunk);
+      }
+      const gone = [...left.values()].reduce((a, b) => a + b, 0);
+      if (gone > 0) kept.push(`# ${gone} earlier hunk(s) of this file are no longer present`);
+      patch = kept.join("\n");
+    }
     const room = Math.max(0, Math.min(MAX_DELTA_FILE_CHARS, MAX_DELTA_TOTAL_CHARS - total));
     const clipped = patch.length > room ? `${patch.slice(0, room)}\n… (gekürzt)` : patch;
     total += Math.min(patch.length, room);

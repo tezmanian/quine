@@ -843,3 +843,35 @@ describe("Delta-Review (review.deltaAfterMerge) und Auto-Merge", () => {
     expect(taken?.notice).toContain("Ergebnis übernommen");
   });
 });
+
+describe("Übernahme ohne Änderung (markReviewedUnchanged) und Auto-Merge", () => {
+  it("saubere Übernahme nach konfliktfreiem Merge von main gilt als gültiges Review: kein review-invalid, Merge", async () => {
+    const c = await ready();
+    c.h.scm.checks![c.pr] = { headSha: SHA2, runs: [green(77)] };
+    expect(await c.h.quine.reviewAgent.markReviewedUnchanged(c.t.id, SHA2, SHA1)).toBe(true);
+    await poll(c.h);
+    expect(await blocker(c.h, c.t.id)).toBeUndefined();
+    expect(merges(c.h)).toHaveLength(1);
+    expect(merges(c.h)[0]).toMatchObject({ opts: { expectedHeadSha: SHA2 } });
+  });
+
+  it("Übernahme mit offenem wichtigem Befund blockiert weiter mit review-findings", async () => {
+    const c = await ready();
+    await c.h.quine.reviewAgent.complete({ runId: "r-imp", taskId: c.t.id, commit: SHA1, result: { findings: [{ severity: "important", file: "a.ts", reason: "kaputt" }] } });
+    c.h.scm.checks![c.pr] = { headSha: SHA2, runs: [green(77)] };
+    await c.h.quine.reviewAgent.markReviewedUnchanged(c.t.id, SHA2, SHA1);
+    await poll(c.h);
+    expect(await blocker(c.h, c.t.id)).toBe("review-findings");
+    expect(merges(c.h)).toHaveLength(0);
+  });
+
+  it("ein echtes ungültiges Review wird nicht übernommen: weiterhin ungeprüft/ungültig, kein Merge", async () => {
+    const c = await ready();
+    await c.h.quine.reviewAgent.complete({ runId: "r-bad", taskId: c.t.id, commit: SHA1, result: { notice: "Datei fehlte" } });
+    c.h.scm.checks![c.pr] = { headSha: SHA2, runs: [green(77)] };
+    await c.h.quine.reviewAgent.markReviewedUnchanged(c.t.id, SHA2, SHA1);
+    expect(await c.h.quine.reviewAgent.reviewFor(c.t.id, SHA2)).toBeUndefined();
+    await poll(c.h);
+    expect(merges(c.h)).toHaveLength(0);
+  });
+});

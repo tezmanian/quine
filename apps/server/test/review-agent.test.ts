@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { Logger } from "@quine/plugin-sdk";
-import { ReviewAgent, classifyFindings, commentText, gateText, type Finding } from "../src/review-agent.js";
+import { ReviewAgent, classifyFindings, commentText, gateText, isInvalidReview, type Finding } from "../src/review-agent.js";
 import { silentLogger } from "../src/log.js";
 import { pushResult, setup, tempDir, type Harness, type SetupOptions } from "./helpers.js";
 
@@ -1201,5 +1201,41 @@ describe("Review-Agent: Delta-Review (review.deltaAfterMerge)", () => {
     const again = await claimReview(h);
     expect(again?.review).toMatchObject({ headSha: SHA_B });
     expect(again?.review?.delta).toBeUndefined();
+  });
+});
+
+describe("Review-Agent: Übernahme gilt als gültiges Review (markReviewedUnchanged)", () => {
+  const changes = [{ file: "src/a.ts", patch: "@@ -1 +1 @@\n-a\n+b" }];
+
+  it("saubere Übernahme (Vermerk, keine Befunde) ist gültig; ein Konflikt-Merge danach wird zum Delta-Review", async () => {
+    const h = await setup();
+    const { t } = await inReview(h, "advise", COMMIT("a"));
+    await finishReview(h, (await claimReview(h))!, { findings: [] });
+    const agent = h.quine.reviewAgent;
+    expect(await agent.markReviewedUnchanged(t.id, COMMIT("b"), COMMIT("a"))).toBe(true);
+    const taken = await agent.reviewFor(t.id, COMMIT("b"));
+    expect(taken?.notice).toBeDefined();
+    expect(taken?.findings).toHaveLength(0);
+    expect(taken && isInvalidReview(taken)).toBe(false);
+    expect(await agent.noteDeltaHead(t.id, COMMIT("c"), COMMIT("b"), changes)).toBe(true);
+    expect((await agent.deltaFor(t.id, COMMIT("c")))?.base).toBe(COMMIT("b"));
+  });
+
+  it("ein echtes ungültiges Review (Hinweis ohne Befunde) bleibt ungültig und wird nicht übernommen", async () => {
+    const h = await setup();
+    const { t } = await inReview(h, "advise", COMMIT("a"));
+    await finishReview(h, (await claimReview(h))!, { findings: [], notice: "Datei fehlte" });
+    const agent = h.quine.reviewAgent;
+    const own = await agent.reviewFor(t.id, COMMIT("a"));
+    expect(own && isInvalidReview(own)).toBe(true);
+    expect(await agent.noteDeltaHead(t.id, COMMIT("b"), COMMIT("a"), changes)).toBe(false);
+    await agent.markReviewedUnchanged(t.id, COMMIT("b"), COMMIT("a"));
+    expect(await agent.reviewFor(t.id, COMMIT("b"))).toBeUndefined();
+  });
+
+  it("isInvalidReview: Hinweis ohne Befunde ungültig, mit Befunden oder als Übernahme gültig", () => {
+    expect(isInvalidReview({ notice: "x", findings: [] })).toBe(true);
+    expect(isInvalidReview({ notice: "x", findings: [], adopted: true })).toBe(false);
+    expect(isInvalidReview({ findings: [] })).toBe(false);
   });
 });

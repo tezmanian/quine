@@ -21,6 +21,8 @@ describe("Delta-Review-Prompt (review.deltaAfterMerge)", () => {
     expect(text).toContain(BASE.slice(0, 12));
     for (const c of REVIEW_CHECKLIST) expect(text).toContain(`- ${c.key}:`);
     expect(text).toContain("+neu");
+    expect(text).toContain("earlier hunk(s) of this file are no longer present");
+    expect(text).toContain("exactly the hunks that are new or different");
   });
 
   it("die geänderten Stellen stehen als Daten zwischen Begrenzern mit Zufallsmarke; die Marke kann nicht gefälscht werden", () => {

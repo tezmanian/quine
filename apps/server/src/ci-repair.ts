@@ -7,7 +7,7 @@ import { failedTestNames, flakyNamesFor, type FailedTests } from "./flaky-names.
 import type { FlakyTests } from "./flaky-tests.js";
 import type { ReviewStats } from "./review-stats.js";
 import type { LearningEvents } from "./learning-events.js";
-import { findingLine, type ReviewAgent } from "./review-agent.js";
+import { findingLine, isInvalidReview, type ReviewAgent } from "./review-agent.js";
 import { classifyDelta, deltaChanges, fetchOwnDiff } from "./review-delta.js";
 import { MAX_EXCERPT, MAX_FAILURES, buildFailures, neutralizeLog, type Failure, type FailureInput } from "./ci-log.js";
 import type { TrackerRegistry } from "./intake.js";
@@ -445,7 +445,8 @@ export class CiRepair {
     const cls = classifyDelta(stored, own.hunks, mainFiles);
     const short = headSha.slice(0, 12);
     // Ein Ergebnis für `previous` muss es geben (sonst bliebe ein übernommener oder Delta-Kopf ungeprüft): dann volles Review
-    const prior = cls.kind === "full" ? undefined : await review.reviewFor(task.id, previous);
+    const found = cls.kind === "full" ? undefined : await review.reviewFor(task.id, previous);
+    const prior = found && !isInvalidReview(found) ? found : undefined;
     if (cls.kind === "unchanged" && prior) {
       await review.savePrHunks(task.id, headSha, own.hunks, newMain);
       if (!(await review.markReviewedUnchanged(task.id, headSha, previous))) return true;
@@ -453,7 +454,7 @@ export class CiRepair {
       await this.noteReview(scm, task, project, pr, `Fremder Push (z. B. Merge von main) ohne Änderung am eigenen Diff des PR, kein Review nötig; das letzte Ergebnis gilt. (Commit ${short})`);
       return true;
     }
-    if (cls.kind === "conflict-only" && prior && (await review.noteDeltaHead(task.id, headSha, previous, deltaChanges(own.diff, cls.files)))) {
+    if (cls.kind === "conflict-only" && prior && (await review.noteDeltaHead(task.id, headSha, previous, deltaChanges(own.diff, cls.files, stored)))) {
       this.deps.log.info("Delta-Review für fremden Push angestoßen", { taskId: task.id, commit: short, dateien: cls.files.length });
       await this.noteReview(scm, task, project, pr, `Delta-Review angestoßen: Der eigene Diff des PR hat sich nur an Konfliktstellen geändert (${cls.files.length} ${cls.files.length === 1 ? "Datei" : "Dateien"}); geprüft werden nur diese Stellen, das letzte volle Review gilt weiter. (Commit ${short})`);
       return true;

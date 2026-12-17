@@ -101,6 +101,8 @@ const storedResultSchema = z.object({
   /** Prüfliste; fehlt in älteren Dateien und Exporten */
   checked: z.array(checkedSchema).optional(),
   notice: z.string().optional(),
+  /** Übernahme des Ergebnisses eines früheren Kopfs ohne Änderung am PR (`markReviewedUnchanged`): der Vermerk macht sie nicht ungültig */
+  adopted: z.literal(true).optional(),
   /** Dieses Ergebnis löste eine Nachbesserung aus: Runde `round` von `of` (`review.agent` = `fix`) */
   fix: z.object({ round: z.number().int().min(1), of: z.number().int().min(1) }).optional(),
   /** PR-Gruppe (Entscheidung 0039, Baustein B): die Köpfe aller Repos, die dieses gemeinsame Review gesehen hat; es gilt für jeden von ihnen */
@@ -181,6 +183,10 @@ function withoutDelta(stored: StoredReview): StoredReview {
   void _mode;
   void _base;
   return rest;
+}
+/** Ein ungültiges Review: Hinweis ohne Befunde, und keine Übernahme eines gültigen Ergebnisses (`adopted`). */
+export function isInvalidReview(r: Pick<StoredReview, "notice" | "findings" | "adopted">): boolean {
+  return r.notice !== undefined && r.findings.length === 0 && r.adopted !== true;
 }
 const COMMIT_RE = /^[0-9a-f]{40,64}$/;
 
@@ -448,7 +454,7 @@ export class ReviewAgent {
     const task = await this.deps.uow.read.tasks.get(taskId);
     if (!task || task.status !== "in-review" || !this.enabled(task.projectId) || !COMMIT_RE.test(previous)) return false;
     const base = await this.reviewFor(taskId, previous);
-    if (!base || (base.notice !== undefined && base.findings.length === 0)) return false;
+    if (!base || isInvalidReview(base)) return false;
     let added = false;
     await this.mutate((s) => {
       const t = s.tasks[taskId];
@@ -537,7 +543,7 @@ export class ReviewAgent {
       if (t.reviewed.includes(commit)) return;
       t.reviewed.push(commit);
       added = true;
-      if (prior) s.results[`unchanged-${commit}`] = { ...withoutDelta(structuredClone(prior)), commit, at: this.deps.now().toISOString(), notice: `Keine Änderung am PR seit ${previous.slice(0, 12)}, Ergebnis übernommen.` };
+      if (prior && !isInvalidReview(prior)) s.results[`unchanged-${commit}`] = { ...withoutDelta(structuredClone(prior)), commit, at: this.deps.now().toISOString(), adopted: true as const, notice: `Keine Änderung am PR seit ${previous.slice(0, 12)}, Ergebnis übernommen.` };
     });
     return added;
   }
@@ -652,7 +658,7 @@ export class ReviewAgent {
     if (stored.baseCommit === undefined || depth >= MAX_DELTA_CHAIN) return undefined;
     const raw = await this.rawFor(stored.taskId, stored.baseCommit);
     const base = raw === undefined ? undefined : await this.resolveDelta(raw, depth + 1);
-    if (!base || (base.notice !== undefined && base.findings.length === 0)) return undefined;
+    if (!base || isInvalidReview(base)) return undefined;
     const seen = new Set<string>();
     const findings = [...base.findings, ...stored.findings].filter((f) => {
       const key = `${f.severity}\n${findingKey(f)}`;
@@ -693,7 +699,7 @@ export class ReviewAgent {
     if (deltaBase !== undefined) {
       const invalidDelta = result.notice !== undefined && (result.findings ?? []).length === 0;
       const base = invalidDelta ? undefined : await this.reviewFor(taskId, deltaBase);
-      if (invalidDelta || !base || (base.notice !== undefined && base.findings.length === 0)) {
+      if (invalidDelta || !base || isInvalidReview(base)) {
         await this.mutate((s) => {
           const t = this.taskOf(s, taskId);
           delete t.deltas[commit];

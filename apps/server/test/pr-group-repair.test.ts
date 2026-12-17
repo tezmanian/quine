@@ -22,8 +22,8 @@ const push = (taskId: string, repoId: string, commit: string) => ({ repoId, bran
 const ciState = (h: Harness) => JSON.parse(readFileSync(join(h.dataDir, "ci.json"), "utf8")) as { tasks: Record<string, { handledCommits: Record<string, { state: string }>; conflictHeads: Record<string, string>; pendingFix?: { kind: string; repoId?: string; headSha: string } }> };
 
 /** Beide PRs offen (#1 repo, #2 api), alles grün und mergebar; ohne Checks-Abweichungen */
-async function open(settings: Record<string, unknown> = {}) {
-  const h = await setup({ scmWithMerge: true, scmWithStaleness: true, scmWithoutRerun: true });
+async function open(settings: Record<string, unknown> = {}, extra: { scmWithCompare?: boolean; scmWithDiff?: boolean } = {}) {
+  const h = await setup({ scmWithMerge: true, scmWithStaleness: true, scmWithoutRerun: true, ...extra });
   const p = await h.project({ automation: "autopilot" });
   await set(h, p.id, { "review.agent": "off", "merge.auto": false, "conflicts.autoResolve": true, ...settings });
   const t = await h.task(p.id, { title: "Login bauen", body: "" });
@@ -190,5 +190,30 @@ describe("gemeinsames Review", () => {
     await poll(c.h);
     expect(calls(c.h, "mergePullRequest").map((x) => x["number"])).toEqual([1, 2]);
     expect((await c.h.getTask(c.t.id)).status).toBe("done");
+  });
+});
+
+describe("gemeinsames Review mit review.deltaAfterMerge: bleibt wie heute", () => {
+  const reviewState = (h: Harness) => JSON.parse(readFileSync(join(h.dataDir, "review-agent.json"), "utf8")) as { tasks: Record<string, { pending?: string; reviewed: string[]; pendingDelta?: unknown; prHunks?: unknown }> };
+
+  it("kein Hunk-Stand, kein Delta-Auftrag: ein fremder Kopf in der Gruppe löst weder Delta noch Übernahme aus; der Claim hat kein delta", async () => {
+    const c = await open({ "review.agent": "advise", "review.deltaAfterMerge": true }, { scmWithCompare: true, scmWithDiff: true });
+    const claim = await c.h.claim({ kinds: ["review"] });
+    expect(claim?.review?.members).toHaveLength(2);
+    expect(claim?.review?.delta).toBeUndefined();
+    const done = await c.h.worker(`/jobs/${claim?.job.id}/complete`, { lockToken: claim?.job.lockToken, result: { summary: "geprüft", review: { findings: [] } } });
+    expect(done.status).toBe(200);
+    // snapshotHunks speichert für Gruppen nichts
+    expect(reviewState(c.h).tasks[c.t.id]?.prHunks).toBeUndefined();
+    // fremder Kopf im Repo `repo`: reportHead kehrt für Gruppen zurück, kein Delta, kein neuer Vermerk
+    c.h.scm.checks![1] = { headSha: SHA3, runs: [green(11)] };
+    await poll(c.h);
+    await poll(c.h);
+    const state = reviewState(c.h).tasks[c.t.id];
+    expect(state?.pendingDelta).toBeUndefined();
+    expect(state?.prHunks).toBeUndefined();
+    expect(state?.reviewed).not.toContain(SHA3);
+    expect(await c.h.quine.reviewAgent.deltaFor(c.t.id, SHA3)).toBeUndefined();
+    expect(commentsOn(c.h, 1).filter((b) => b.includes("quine:review-foreign"))).toHaveLength(0);
   });
 });

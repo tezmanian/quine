@@ -89,3 +89,41 @@ describe("fetchOwnDiff", () => {
     await expect(fetchOwnDiff({ getPullRequestDiff: async () => { throw new Error("kaputt"); } } as never, "u", 1)).rejects.toThrow("kaputt");
   });
 });
+
+describe("deltaChanges: nur neue oder geänderte Hunks", () => {
+  const two = (a: string, b: string, atA = 1, atB = 50) => `${patch(a, atA)}\n${patch(b, atB)}`;
+
+  it("ein verschobener unveränderter Hunk fehlt, der geänderte steht mit Kopf drin", () => {
+    const prev = hunksOf(diff([file("a.ts", two("eigen", "alt"))]))!;
+    const out = deltaChanges(diff([file("a.ts", two("eigen", "aufgelöst", 30, 90))]), ["a.ts"], prev);
+    expect(out).toHaveLength(1);
+    expect(out[0]?.patch).toContain("+aufgelöst");
+    expect(out[0]?.patch).not.toContain("+eigen");
+    expect(out[0]?.patch.startsWith("@@ ")).toBe(true);
+    expect(out[0]?.patch).toContain("earlier hunk(s) of this file are no longer present");
+  });
+
+  it("weggefallene Hunks werden gezählt; ohne weggefallene kein Marker", () => {
+    const prev = hunksOf(diff([file("a.ts", two("eins", "zwei"))]))!;
+    const out = deltaChanges(diff([file("a.ts", patch("eins"))]), ["a.ts"], prev);
+    expect(out[0]?.patch).toBe("# 1 earlier hunk(s) of this file are no longer present");
+    const lost = deltaChanges(diff([file("a.ts", patch("neu"))]), ["a.ts"], prev);
+    expect(lost[0]?.patch).toContain("+neu");
+    expect(lost[0]?.patch).toContain("# 2 earlier hunk(s) of this file are no longer present");
+    const none = deltaChanges(diff([file("a.ts", patch("neu"))]), ["a.ts"], {});
+    expect(none[0]?.patch).not.toContain("earlier hunk");
+  });
+
+  it("identische Hunks werden als Multimenge gezählt", () => {
+    const prev = hunksOf(diff([file("a.ts", patch("gleich"))]))!;
+    const out = deltaChanges(diff([file("a.ts", two("gleich", "gleich"))]), ["a.ts"], prev);
+    expect(out[0]?.patch.match(/\+gleich/g)).toHaveLength(1);
+  });
+
+  it("Kürzung bleibt auch nach dem Filtern", () => {
+    const big = patch("x".repeat(MAX_DELTA_FILE_CHARS * 2));
+    const out = deltaChanges(diff([file("b.ts", big)]), ["b.ts"], { "b.ts": [] });
+    expect(out[0]?.patch.length).toBeLessThan(MAX_DELTA_FILE_CHARS + 50);
+    expect(out[0]?.patch).toContain("gekürzt");
+  });
+});
