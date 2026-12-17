@@ -1,0 +1,46 @@
+{
+  "results": [
+    {
+      "source": { "path": "/workspace/package-lock.json", "type": "lockfile" },
+      "packages": [
+        {
+          "package": { "name": "minimist", "version": "1.2.0", "ecosystem": "npm" },
+          "vulnerabilities": [
+            {
+              "id": "GHSA-xvch-5gv4-984h",
+              "aliases": ["CVE-2021-44906"],
+              "summary": "Prototype Pollution in minimist",
+              "details": "Minimist <=1.2.5 is vulnerable to Prototype Pollution.",
+              "affected": [
+                {
+                  "package": { "name": "minimist", "ecosystem": "npm" },
+                  "ranges": [{ "type": "SEMVER", "events": [{ "introduced": "0" }, { "fixed": "1.2.6" }] }]
+                }
+              ],
+              "database_specific": { "severity": "CRITICAL" }
+            }
+          ],
+          "groups": [{ "ids": ["GHSA-xvch-5gv4-984h", "CVE-2021-44906"], "max_severity": "9.8" }]
+        },
+        {
+          "package": { "name": "Django", "version": "3.2.0", "ecosystem": "PyPI" },
+          "vulnerabilities": [
+            {
+              "id": "PYSEC-2021-98",
+              "aliases": ["CVE-2021-28658"],
+              "summary": "Directory traversal in Django file uploads",
+              "affected": [
+                {
+                  "package": { "name": "django", "ecosystem": "PyPI" },
+                  "ranges": [{ "type": "ECOSYSTEM", "events": [{ "introduced": "3.1" }, { "fixed": "3.1.8" }] }]
+                }
+              ]
+            }
+          ],
+          "groups": [{ "ids": ["PYSEC-2021-98", "CVE-2021-28658"], "max_severity": "5.3" }]
+        }
+      ]
+    }
+  ],
+  "experimental_config": { "licenses": { "summary": false, "allowlist": null } }
+}

@@ -123,6 +123,8 @@ const taskStateSchema = z.object({
   prFiles: z.array(z.string()).optional(),
   /** Plan-Abgleich des Builds je Kopf-Commit (entschärft; `build.planCheck`), höchstens die letzten 5; fehlt in älteren Dateien */
   planChecks: z.record(planCheckViewSchema).default({}),
+  /** Zeitpunkt, an dem `pending` vorgemerkt wurde (`review.waitForCi`); fehlt in älteren Dateien (dann nicht gesperrt) */
+  pendingAt: z.string().optional(),
 });
 export type ReviewTaskState = z.infer<typeof taskStateSchema>;
 /** Zustand einer Aufgabe im Export (Entscheidung 0024): der Zustand je Aufgabe plus die Ergebnisse ihrer Läufe (je Lauf-ID). */
@@ -140,6 +142,20 @@ const MODE_DEF = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "review.a
 const ROUNDS_DEF = REGISTRY.find((e): e is IntSettingDef => e.key === "review.fixRounds" && e.type === "int");
 const CHANGES_DEF = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "review.changes" && e.type === "choice");
 const MAX_RUNS_DEF = REGISTRY.find((e): e is IntSettingDef => e.key === "fix.maxRuns" && e.type === "int");
+const WAIT_MODE_DEF = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "review.waitForCi" && e.type === "choice");
+const WAIT_MINUTES_DEF = REGISTRY.find((e): e is IntSettingDef => e.key === "review.waitForCiMinutes" && e.type === "int");
+/** `review.waitForCi`: Ohne gemeldete Checks wartet das Review nach der Vormerkung nur so lange (der Hoster legt die Checks kurz nach dem Push an) */
+const NO_CHECKS_GRACE_MS = 2 * 60_000;
+/** Roten Jobs des Kopfes, die der Server sich merkt (nur für die Anzeige im Log, nicht für die Entscheidung) */
+const MAX_RED_NAMES = 20;
+/** CI-Stand eines Kopfes, wie ihn `CiRepair.evaluate` zuletzt gesehen hat (nur im Speicher) */
+export type CiSeenState = "none" | "running" | "done";
+interface CiSeen {
+  headSha: string;
+  repoId?: string;
+  state: CiSeenState;
+  red: string[];
+}
 const REVIEW_FIRST_DEF = REGISTRY.find((e): e is BoolSettingDef => e.key === "fix.reviewFirst" && e.type === "bool");
 /** Höchstzahl gemerkter Plan-Abgleiche je Aufgabe (nach Kopf-Commit) */
 const MAX_PLAN_CHECKS = 5;
@@ -154,6 +170,8 @@ const MAX_CI_RUNS = 40;
 const MAX_CI_NAME = 100;
 export interface ReviewCi {
   runs: { name: string; status: "queued" | "in_progress" | "completed"; conclusion?: string }[];
+  /** `review.waitForCi`: Die Wartezeit ist abgelaufen, die CI war beim Start des Reviews nicht fertig (bzw. nicht grün) */
+  notFinished?: boolean;
 }
 const COMMIT_RE = /^[0-9a-f]{40,64}$/;
 
@@ -257,15 +275,22 @@ export function gateText(commit: string, findings: readonly Finding[]): string {
 
 export class ReviewAgent {
   private tasks: Pick<TaskService, "requestChanges"> | undefined;
-  private ci: Pick<CiRepair, "taskState" | "updateTask" | "queueFix"> | undefined;
+  private ci: Pick<CiRepair, "taskState" | "updateTask" | "queueFix"> & Partial<Pick<CiRepair, "repairExpected">> | undefined;
+  /** Aufgabe → Repo (leer = einziges Repo) → CI-Stand des Kopfes; nur im Speicher, ein Neustart beginnt die Frist neu */
+  private readonly ciSeen = new Map<Id, Map<string, CiSeen>>();
+  /** Commits (`<Aufgabe>:<Commit>`), die nach Ablauf der Wartezeit ohne fertige CI freigegeben wurden */
+  private readonly notFinishedFor = new Set<string>();
   private state: State | undefined;
   private loading: Promise<State> | undefined;
   /** Schreibvorgänge nacheinander */
   private chain: Promise<unknown> = Promise.resolve();
   private readonly file: string;
+  /** Start dieses Prozesses: ohne gemeldeten CI-Stand (nach einem Neustart) beginnt die Schonfrist frühestens hier */
+  private readonly startedAt: number;
 
   constructor(private readonly deps: ReviewAgentDeps) {
     this.file = join(deps.dataDir, "review-agent.json");
+    this.startedAt = deps.now().getTime();
   }
 
   /** `TaskService` entsteht nach diesem Dienst und wird nachgereicht. */
@@ -274,7 +299,7 @@ export class ReviewAgent {
   }
 
   /** `CiRepair` (Besitzer von `ci.json`) für `review.agent` = `fix`; per Setter, damit kein Zyklus entsteht. */
-  setFixes(ci: Pick<CiRepair, "taskState" | "updateTask" | "queueFix"> | undefined): void {
+  setFixes(ci: Pick<CiRepair, "taskState" | "updateTask" | "queueFix"> & Partial<Pick<CiRepair, "repairExpected">> | undefined): void {
     this.ci = ci;
   }
 
@@ -390,7 +415,9 @@ export class ReviewAgent {
     const own = (await this.load()).tasks[taskId];
     if (own?.pending === commit || own?.reviewed.includes(commit)) return;
     await this.mutate((s) => {
-      this.taskOf(s, taskId).pending = commit;
+      const t = this.taskOf(s, taskId);
+      t.pending = commit;
+      t.pendingAt = this.deps.now().toISOString();
     });
   }
 
@@ -406,7 +433,9 @@ export class ReviewAgent {
     await this.mutate((s) => {
       const t = s.tasks[taskId];
       if (t?.pending === headSha || t?.reviewed.includes(headSha)) return;
-      this.taskOf(s, taskId).pending = headSha;
+      const own = this.taskOf(s, taskId);
+      own.pending = headSha;
+      own.pendingAt = this.deps.now().toISOString();
       added = true;
     });
     return added;
@@ -476,6 +505,63 @@ export class ReviewAgent {
   /** Der Commit, der für die Aufgabe noch geprüft werden soll (für den Scheduler). */
   async pendingCommit(taskId: Id): Promise<string | undefined> {
     return (await this.load()).tasks[taskId]?.pending;
+  }
+
+  /**
+   * CI-Stand eines Kopfes (Meldung von `CiRepair.evaluate` je Abfrage, auch je Repo einer PR-Gruppe): `none` = keine Checks, `running` =
+   * mindestens ein Check nicht abgeschlossen, `done` = alle abgeschlossen (`red` = Namen der roten Jobs). Nur im Speicher.
+   */
+  noteCi(taskId: Id, headSha: string, repoId: string | undefined, state: CiSeenState, red: readonly string[] = []): void {
+    const own = this.ciSeen.get(taskId) ?? new Map<string, CiSeen>();
+    own.set(repoId ?? "", { headSha, ...(repoId === undefined ? {} : { repoId }), state, red: red.slice(0, MAX_RED_NAMES).map((n) => plain(n, MAX_CI_NAME)) });
+    this.ciSeen.set(taskId, own);
+  }
+
+  private ciOf(taskId: Id, headSha: string, repoId: string | undefined): CiSeen | undefined {
+    for (const seen of this.ciSeen.get(taskId)?.values() ?? []) {
+      if (seen.headSha === headSha && (repoId === undefined || seen.repoId === repoId)) return seen;
+    }
+    return undefined;
+  }
+
+  /**
+   * Der Commit, der jetzt geprüft werden soll (für den Scheduler). Bei `review.waitForCi` = `off` wie `pendingCommit`. Sonst bleibt der
+   * vorgemerkte Commit gesperrt, bis die CI des Kopfes (bei einer PR-Gruppe: aller Köpfe) fertig bzw. grün ist; die Obergrenze
+   * (`review.waitForCiMinutes`) löst jede Sperre. Nur Speicher und `review-agent.json`, kein Netzwerk.
+   */
+  async reviewCommit(task: Task): Promise<string | undefined> {
+    const own = (await this.load()).tasks[task.id];
+    const commit = own?.pending;
+    const mode = WAIT_MODE_DEF ? this.deps.settings.resolve(WAIT_MODE_DEF, task.projectId).value : "off";
+    if (commit === undefined || (mode !== "done" && mode !== "green")) return commit;
+    const since = own?.pendingAt === undefined ? Number.NaN : Date.parse(own.pendingAt);
+    if (Number.isNaN(since)) return commit; // älterer Zustand: sofort frei
+    const now = this.deps.now().getTime();
+    const members = await this.membersOf(task).catch(() => undefined);
+    const heads = members ?? [{ repoId: undefined as string | undefined, headSha: commit }];
+    let blocked = false;
+    for (const h of heads) {
+      const seen = this.ciOf(task.id, h.headSha, members === undefined ? undefined : h.repoId);
+      if (seen === undefined || seen.state === "none") {
+        // Unbekannter Stand (z. B. nach einem Neustart): Schonfrist ab Prozessstart; danach: keine Checks, kein Warten
+        const from = seen === undefined ? Math.max(since, this.startedAt) : since;
+        if (now - from < NO_CHECKS_GRACE_MS) blocked = true;
+      } else if (seen.state === "running") {
+        blocked = true;
+      } else if (mode === "green" && seen.red.length > 0 && ((await this.ci?.repairExpected?.(task, h.headSha, h.repoId)) ?? false)) {
+        blocked = true;
+      }
+    }
+    if (!blocked) return commit;
+    const minutes = WAIT_MINUTES_DEF ? this.deps.settings.resolve(WAIT_MINUTES_DEF, task.projectId).value : 30;
+    if (now - since < minutes * 60_000) return undefined;
+    this.notFinishedFor.add(`${task.id}:${commit}`);
+    return commit;
+  }
+
+  /** Wurde der Commit nach Ablauf der Wartezeit ohne fertige CI freigegeben? (Einmal abfragbar, beim Vergeben des Jobs.) */
+  takeNotFinished(taskId: Id, commit: string): boolean {
+    return this.notFinishedFor.delete(`${taskId}:${commit}`);
   }
 
   /** Ein Review-Job für den Commit ist vergeben: nicht noch einmal einstellen (auch nicht nach einem Fehlschlag des Jobs). */

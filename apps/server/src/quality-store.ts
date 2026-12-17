@@ -2,6 +2,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import type { Logger } from "@quine/plugin-sdk";
+import { AUDIT_FORMATS } from "./audit-parsers.js";
 
 /**
  * Speicher der Qualitäts-Scorecard: `<dataDir>/quality.json` (atomar über Temp-Datei und `rename`, ein Schreiber im Prozess).
@@ -26,6 +27,9 @@ const MAX_PLAN_FLAGS = 200;
 /** Höchstzahl der Messpunkte je Tag und Projekt */
 const MAX_POINTS_PER_DAY = 500;
 
+/** Obergrenze der Rohausgabe des Audit-Befehls im Worker-Body (der Worker hält höchstens 64 KiB; Puffer für Schwärzung) */
+export const MAX_AUDIT_OUTPUT = 100_000;
+
 /** Rohwert einer Prüfung, wie der Worker ihn misst (noch ohne Bewertung) */
 export const measureSchema = z.object({
   id: z.enum(CHECK_IDS),
@@ -36,6 +40,14 @@ export const measureSchema = z.object({
   /** Nur `docs`: geänderte Dateien der öffentlichen Oberfläche (API-Routen, Einstellungen, Plugin-SDK, MCP-Tools); fehlt bei alten Workern */
   surface: z.array(z.string().max(200)).max(500).optional(),
   detail: z.string().max(500).optional(),
+  /** Nur `audit`: Format, in dem `items` gebildet sind (fehlt bei Ständen und Workern vor Baustein D = altes Schlüsselformat) */
+  format: z.enum(AUDIT_FORMATS).optional(),
+  /** Nur `audit`, nur vom Worker: geschwärzte Rohausgabe (stdout) des Befehls; der Server liest sie und speichert sie nicht */
+  output: z.string().max(MAX_AUDIT_OUTPUT).optional(),
+  /** Nur `audit`, nur vom Worker: Exit-Code des Befehls */
+  code: z.number().int().optional(),
+  /** Nur `audit`, nur vom Worker: Die Ausgabe wurde vom Worker abgeschnitten und ist unvollständig */
+  truncated: z.boolean().optional(),
 });
 export type Measure = z.infer<typeof measureSchema>;
 

@@ -724,7 +724,7 @@ export class JobRun {
   }
 
   /** `claim.review` mit der Vorschau für den Prompt (ohne Vorschau unverändert) */
-  private reviewForPrompt(): { base: string; headSha: string; ci?: { runs: { name: string; status: string; conclusion?: string }[] } | undefined; preview?: ReviewPreviewInfo; planCheck?: ReviewPlanCheckInfo | undefined } | undefined {
+  private reviewForPrompt(): { base: string; headSha: string; ci?: { runs: { name: string; status: string; conclusion?: string }[]; notFinished?: boolean } | undefined; preview?: ReviewPreviewInfo; planCheck?: ReviewPlanCheckInfo | undefined } | undefined {
     const review = this.result.claim.review;
     if (!review) return undefined;
     const { preview: _drop, ...rest } = review;
@@ -1826,6 +1826,8 @@ export class JobRun {
         ...m,
         ...(m.detail === undefined ? {} : { detail: this.scrub(m.detail).slice(0, 500) }),
         ...(m.items === undefined ? {} : { items: m.items.map((i) => this.scrub(i).slice(0, 200)) }),
+        // Rohausgabe des Audit-Befehls: Secrets schwärzen, nie kürzen (eine gekürzte Liste wäre keine Befundliste; zu lange meldet der Messer als abgeschnitten)
+        ...(m.output === undefined ? {} : { output: this.scrubPatterns(this.scrub(m.output)) }),
       });
       const baseline = this.result.claim.baselineNeeded === true ? await this.measureBaseline(ws, settings, run, sha, say) : undefined;
       try {

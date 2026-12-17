@@ -452,6 +452,19 @@
       "label": "Zeitgrenze der Tests im Review (Minuten)",
       "description": "Dauert der Testlauf im Review länger, bricht der Worker ihn ab; das Ergebnis lautet dann „Zeitgrenze erreicht“. Gespeichert wird in Minuten."
     },
+    "review_waitForCi": {
+      "label": "Review erst nach fertiger CI",
+      "description": "Nicht warten (Standard): Das Review startet gleich nach dem Push, auch wenn die CI noch läuft. Auf fertige CI warten: Das Review startet, sobald alle Checks des Kopfes abgeschlossen sind, und bekommt das Ergebnis je Job. Auf grüne CI warten: Zusätzlich startet bei roter CI kein Review; zuerst läuft die CI-Reparatur, das Review kommt erst für den grünen Kopf. Meldet die CI keine Checks, wartet das Review nur kurz (2 Minuten nach dem Push). Nach `review.waitForCiMinutes` läuft es in jedem Fall, mit dem Vermerk „CI nicht fertig“.",
+      "options": {
+        "off": "Nicht warten",
+        "green": "Auf grüne CI warten",
+        "done": "Auf fertige CI warten"
+      }
+    },
+    "review_waitForCiMinutes": {
+      "label": "Höchste Wartezeit auf die CI vor dem Review (Minuten)",
+      "description": "Gilt nur bei `review.waitForCi` ≠ Nicht warten: Ist die CI nach dieser Zeit seit dem Push nicht fertig (bzw. nicht grün), läuft das Review trotzdem; der Reviewer vermerkt „CI nicht fertig“. Gespeichert wird in Minuten."
+    },
     "review_fixRounds": {
       "label": "Nachbesserungsrunden nach Review",
       "description": "Gilt bei „Befunde direkt nachbessern“ und bei „Review „Changes requested“ = Automatisch“: Höchstens so viele Nachbesserungen je Aufgabe, die der Review-Agent auslöst. Bleiben danach wichtige Befunde, kommentiert Quine im Pull Request und die Aufgabe bleibt in der Prüfung. Die Runden zählen bei den Nachbesserungen je Aufgabe mit. Ein Änderungswunsch oder /quine-Auftrag von einem Menschen setzt den Zähler zurück. 0 = der Review-Agent löst keine Nachbesserung aus (nur Kommentar)."
@@ -744,6 +757,44 @@
       "label": "Höchstes Zeitlimit je Automatisierung",
       "description": "Obergrenze in Minuten für den Befehl einer Automatisierung; ein höheres Zeitlimit der Automatisierung wird darauf gekürzt. Nach dem Limit gilt der Lauf als nicht ausgeführt."
     },
+    "automations_audit_createTickets": {
+      "label": "Tickets aus Audit-Befunden anlegen",
+      "description": "An: Ein erfolgreicher Lauf einer Audit-Automatisierung legt für neue Befunde Tickets an, kommentiert bekannte Tickets bei neuen Angaben und meldet im Ticket, wenn ein Befund nicht mehr gefunden wird (nur wenn auch automations.enabled an ist und der Tracker das Anlegen anbietet). Aus (Standard): Die Befunde stehen nur im Lauf-Protokoll; so zeigt ein erster Lauf, was Tickets bekämen."
+    },
+    "automations_audit_minSeverity": {
+      "label": "Mindest-Schweregrad für Tickets",
+      "description": "Nur Befunde ab diesem Schweregrad bekommen ein Ticket (Standard: Hoch). Die übrigen stehen im Lauf-Protokoll.",
+      "options": {
+        "low": "Niedrig",
+        "moderate": "Mittel",
+        "high": "Hoch",
+        "critical": "Kritisch"
+      }
+    },
+    "automations_audit_maxNewTickets": {
+      "label": "Neue Tickets je Lauf (Obergrenze)",
+      "description": "Höchstzahl neuer Tickets je Lauf (bei Ticket je Befund). Der Rest steht im Lauf-Protokoll, ein Hinweis-Kommentar am ersten angelegten Ticket nennt ihn; beim nächsten Lauf kommen weitere dazu."
+    },
+    "automations_audit_grouping": {
+      "label": "Tickets je Befund oder je Lauf",
+      "description": "Ein Ticket je Befund (Standard): Duplikate und Erledigung bleiben einfach. Ein Sammelticket je Lauf hilft bei sehr vielen Befunden (höchstens 50 Befunde im Ticket).",
+      "options": {
+        "finding": "Ein Ticket je Befund",
+        "run": "Ein Sammelticket je Lauf"
+      }
+    },
+    "automations_audit_labels": {
+      "label": "Labels der Audit-Tickets",
+      "description": "Kommagetrennte Labels, die jedes erzeugte Ticket bekommt (höchstens 20, je 50 Zeichen). Labels mit dem Anfang quine: setzt nur Quine selbst. Leer (Standard): keine."
+    },
+    "automations_audit_milestone": {
+      "label": "Meilenstein der Audit-Tickets",
+      "description": "Titel oder Nummer des Meilensteins, dem die erzeugten Tickets zugeordnet werden. Leer (Standard): keiner."
+    },
+    "automations_audit_quineLabel": {
+      "label": "Label der Ticket-Annahme an Audit-Tickets",
+      "description": "An: Erzeugte Tickets bekommen das Label der Ticket-Annahme des Projekts (quine), und Quine nimmt sie selbst auf. Aus (Standard): Ein Mensch entscheidet, welches Ticket Quine bearbeitet."
+    },
     "mcp_enabled": {
       "label": "MCP-Zugang einschalten",
       "description": "An: Der Server beantwortet MCP-Anfragen unter /mcp (nur auf dem Port QUINE_MCP_PORT), mit persönlichen API-Tokens und den Rechten des Benutzers. Aus (Standard): /mcp antwortet mit 404."
@@ -871,7 +922,16 @@
     },
     "quality_audit_command": {
       "label": "Sicherheits-Scan: Befehl",
-      "description": "Shell-Befehl mit JSON-Ausgabe im Format von pnpm audit --json. Leer = Prüfung übersprungen. Läuft nur in der Sandbox, ohne Zugangsdaten."
+      "description": "Shell-Befehl mit JSON-Ausgabe im Format der Einstellung quality.audit.format. Leer = Prüfung übersprungen. Läuft nur in der Sandbox, ohne Zugangsdaten."
+    },
+    "quality_audit_format": {
+      "label": "Sicherheits-Scan: Format",
+      "description": "Format der Ausgabe des Befehls. Die Scorecard liest sie mit denselben Parsern wie die Audit-Automatisierungen. Unlesbare Ausgabe zählt als nicht ausgeführt, nie als keine Befunde. Bei einem Wechsel wird der Stand von main neu aufgenommen.",
+      "options": {
+        "composer-audit": "composer audit",
+        "npm-audit": "npm audit / pnpm audit",
+        "osv": "OSV-Scanner"
+      }
     },
     "quality_docs_level": {
       "label": "Doku: Stufe",
