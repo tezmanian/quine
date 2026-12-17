@@ -53,6 +53,8 @@ export const findingSchema = z
     reason: z.string().max(MAX_REASON),
     /** Einordnung (`review.changes = auto`): `plan` = nur Tests, Doku oder Umfang innerhalb des freigegebenen Plans, `beyond` = darüber hinaus; fehlt = `beyond` */
     scope: z.enum(["plan", "beyond"]).optional(),
+    /** Kennzeichnung einer Ausnahme in einer Folgerunde (`review.followUpScope = fix`): ein wichtiger Befund in unverändertem Code ist nur bei Sicherheit, Datenverlust oder Verstoß gegen eine harte Regel erlaubt */
+    exception: z.enum(["security", "data-loss", "hard-rule"]).optional(),
   })
   .strict();
 export type Finding = z.infer<typeof findingSchema>;
@@ -81,6 +83,18 @@ export function classifyFindings(findings: readonly Pick<Finding, "severity" | "
   return important.every((f) => f.scope === "plan") ? "fix" : "replan";
 }
 
+/** Grenzen von `changedLines` (der Worker lässt die Angabe weg, wenn sie größer wäre: dann keine Herabstufung) */
+export const MAX_CHANGED_FILES = 500;
+export const MAX_CHANGED_RANGES = 200;
+/** Abstand in Zeilen, den ein Befund von einer geänderten Zeile haben darf, damit er noch als „geänderter Code“ gilt (Reviewer raten die Zeile gelegentlich) */
+export const LINE_TOLERANCE = 3;
+
+/** Geänderte Zeilenbereiche (neue Seite, `[von, bis]` einschließlich) je Datei seit dem zuletzt geprüften Commit */
+export const changedLinesSchema = z
+  .record(z.string().max(MAX_FILE), z.array(z.tuple([z.number().int().min(1).max(10_000_000), z.number().int().min(1).max(10_000_000)])).max(MAX_CHANGED_RANGES))
+  .refine((r) => Object.keys(r).length <= MAX_CHANGED_FILES, "zu viele Dateien");
+export type ChangedLines = z.infer<typeof changedLinesSchema>;
+
 /** `review` im Ergebnis eines review-Jobs: Befunde, oder ein Hinweis, wenn die Datei des Agenten fehlte oder ungültig war */
 export const reviewResultSchema = z
   .object({
@@ -88,6 +102,8 @@ export const reviewResultSchema = z
     /** Prüfliste; fehlt bei älteren Workern und bei ungültigem Review (dann steht `notice`) */
     checked: z.array(checkedSchema).max(MAX_CHECKED).optional(),
     notice: z.string().max(MAX_NOTICE).optional(),
+    /** Nur bei Folgerunden (`review.followUpScope = fix`): Zeilen, die der Fix seit dem zuletzt geprüften Commit geändert hat; fehlt bei älteren Workern oder wenn git scheiterte */
+    changedLines: changedLinesSchema.optional(),
   })
   .strict();
 export type ReviewResult = z.infer<typeof reviewResultSchema>;
@@ -139,8 +155,14 @@ export type ReviewMode = "off" | "advise" | "gate" | "fix";
 const MODE_DEF = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "review.agent" && e.type === "choice");
 const ROUNDS_DEF = REGISTRY.find((e): e is IntSettingDef => e.key === "review.fixRounds" && e.type === "int");
 const CHANGES_DEF = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "review.changes" && e.type === "choice");
+const FOLLOW_UP_SCOPE_DEF = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "review.followUpScope" && e.type === "choice");
 const MAX_RUNS_DEF = REGISTRY.find((e): e is IntSettingDef => e.key === "fix.maxRuns" && e.type === "int");
 const REVIEW_FIRST_DEF = REGISTRY.find((e): e is BoolSettingDef => e.key === "fix.reviewFirst" && e.type === "bool");
+/** `review.followUp` im Claim (nur bei `review.followUpScope = fix`) */
+export type FollowUpClaim = { round: "first" } | { round: "follow-up"; sinceSha: string; findings: { file: string; line?: number; reason: string; exception?: NonNullable<Finding["exception"]> }[] };
+/** Befunde der Vorrunde im Claim: Anzahl und Länge der Begründung */
+const MAX_FOLLOW_UP_FINDINGS = 20;
+const MAX_FOLLOW_UP_REASON = 500;
 /** Höchstzahl gemerkter Plan-Abgleiche je Aufgabe (nach Kopf-Commit) */
 const MAX_PLAN_CHECKS = 5;
 /** Höchstzahl gemerkter bearbeiteter Befunde je Aufgabe (die ältesten fallen heraus) */
@@ -204,7 +226,7 @@ const where = (f: Finding): string => (f.file === "" ? "" : `${plain(f.file, MAX
 
 /** Eine Zeile je Befund: `- [wichtig] Datei:Zeile: Begründung` (Begründung entschärft, ohne Zeilenumbruch). */
 export function findingLine(f: Finding): string {
-  return `- [${f.severity === "important" ? "wichtig" : "gering"}] ${where(f)}${plain(f.reason, MAX_REASON)}`;
+  return `- [${f.severity === "important" ? "wichtig" : "gering"}${f.exception === undefined ? "" : `, Ausnahme: ${f.exception}`}] ${where(f)}${plain(f.reason, MAX_REASON)}`;
 }
 
 /** Hinweis im PR, wenn auch die Wiederholung kein gültiges Review brachte (`review.agent` = `gate`) */
@@ -231,8 +253,38 @@ export function checkedBlock(checked: readonly Checked[] | undefined): string {
   return `<details><summary>Prüfliste (${ok} von ${known.length} ohne Beanstandung${more})</summary>\n\n${lines.join("\n")}\n\n</details>`;
 }
 
+/** Vermerk an einem herabgestuften Befund */
+export const DOWNGRADE_NOTE = "Herabgestuft: Folgerunde, Zeile vom Fix nicht geändert";
+
+/**
+ * Folgerunde (`review.followUpScope = fix`): Ein wichtiger Befund ohne Kennzeichnung (`exception`), dessen Datei der Fix nicht geändert hat
+ * oder dessen Zeile (mit `LINE_TOLERANCE` Zeilen Spielraum) in keinem geänderten Bereich liegt, wird „gering“ (ohne `scope`, mit Vermerk).
+ * Ohne Zeile zählt die Datei: geändert = bleibt wichtig. Ohne Datei oder bei einem anderen Repo einer PR-Gruppe (keine Angabe dazu) bleibt
+ * der Befund. Reine Funktion.
+ */
+export function enforceFollowUpScope(findings: readonly Finding[], changedLines: ChangedLines, group?: { known: ReadonlySet<string>; first: string }): { findings: Finding[]; downgraded: number } {
+  let downgraded = 0;
+  const out = findings.map((f) => {
+    if (f.severity !== "important" || f.exception !== undefined || f.file === "") return f;
+    let file = f.file;
+    if (group !== undefined) {
+      const split = splitRepoFile(f.file, group.known, group.first);
+      if (split.repoId !== group.first) return f;
+      file = split.file;
+    }
+    const ranges = Object.hasOwn(changedLines, file) ? changedLines[file] : undefined;
+    const changed = ranges !== undefined && (f.line === undefined || ranges.some(([from, to]) => f.line! >= from - LINE_TOLERANCE && f.line! <= to + LINE_TOLERANCE));
+    if (changed) return f;
+    downgraded += 1;
+    const { scope: _scope, ...rest } = f;
+    const note = ` (${DOWNGRADE_NOTE})`;
+    return { ...rest, severity: "minor" as const, reason: `${f.reason.slice(0, MAX_REASON - note.length)}${note}` };
+  });
+  return { findings: out, downgraded };
+}
+
 /** Text des PR-Kommentars (ohne Markierung). Alles Fremde ist entschärft. Reine Funktion. `invalidNote`: Hinweis „Review ungültig“ anhängen. */
-export function commentText(commit: string, result: ReviewResult, invalidNote = false): string {
+export function commentText(commit: string, result: ReviewResult, invalidNote = false, downgraded = 0): string {
   const head = `Review des Agenten (Commit ${commit.slice(0, 12)})`;
   const findings = result.findings ?? [];
   const block = checkedBlock(result.checked);
@@ -243,7 +295,8 @@ export function commentText(commit: string, result: ReviewResult, invalidNote = 
   const shown = [...findings].sort((a, b) => Number(b.severity === "important") - Number(a.severity === "important")).slice(0, MAX_COMMENT_FINDINGS);
   const lines = shown.map(findingLine);
   if (findings.length > shown.length) lines.push(`- … und ${findings.length - shown.length} weitere`);
-  return `${head}: ${findings.length} ${findings.length === 1 ? "Befund" : "Befunde"}, davon ${important} wichtig.\n\n${lines.join("\n")}${tail}`;
+  const downNote = downgraded > 0 ? `\n\n${downgraded} ${downgraded === 1 ? "Befund" : "Befunde"} herabgestuft (Folgerunde, Zeile vom Fix nicht geändert).` : "";
+  return `${head}: ${findings.length} ${findings.length === 1 ? "Befund" : "Befunde"}, davon ${important} wichtig.\n\n${lines.join("\n")}${downNote}${tail}`;
 }
 
 /** Text des Änderungswunsches bei `gate`: nur die wichtigen Befunde. */
@@ -319,6 +372,31 @@ export class ReviewAgent {
   /** Ist `review.changes` = `auto`? Nur dann ordnet der Review-Agent die Befunde ein. */
   private autoChanges(projectId: Id): boolean {
     return CHANGES_DEF !== undefined && this.deps.settings.resolve(CHANGES_DEF, projectId).value === "auto";
+  }
+
+  /** Wirksames `review.followUpScope` des Projekts (`full` = wie bisher). */
+  followUpScope(projectId: Id): "full" | "fix" {
+    return FOLLOW_UP_SCOPE_DEF !== undefined && this.deps.settings.resolve(FOLLOW_UP_SCOPE_DEF, projectId).value === "fix" ? "fix" : "full";
+  }
+
+  /**
+   * Runde des review-Jobs (`review.followUpScope`): `undefined` bei `full`. Bei `fix` ist es `{ round: "first" }` (erste Runde: alle
+   * Befunde auf einmal) oder `{ round: "follow-up", ... }` mit dem zuletzt geprüften Commit und den wichtigen Befunden des jüngsten
+   * Reviews (entschärft, gekürzt). Erste Runde auch ohne früheres Review, ohne neuen Commit oder bei einer PR-Gruppe (`group`: der
+   * geprüfte Commit gilt nur für das Haupt-Repo). Vor `begin` lesen: danach ist der aktuelle Kopf der zuletzt vergebene Commit.
+   */
+  async followUpFor(taskId: Id, projectId: Id, headSha: string, group = false): Promise<FollowUpClaim | undefined> {
+    if (this.followUpScope(projectId) !== "fix") return undefined;
+    if (group) return { round: "first" };
+    const sinceSha = await this.lastReviewed(taskId);
+    if (sinceSha === undefined || sinceSha === headSha) return { round: "first" };
+    const latest = await this.latestFor(taskId);
+    if (latest === undefined) return { round: "first" };
+    const findings = latest.findings
+      .filter((f) => f.severity === "important")
+      .slice(0, MAX_FOLLOW_UP_FINDINGS)
+      .map((f) => ({ file: plain(f.file, MAX_FILE), ...(f.line === undefined ? {} : { line: f.line }), reason: plain(f.reason, MAX_FOLLOW_UP_REASON), ...(f.exception === undefined ? {} : { exception: f.exception }) }));
+    return { round: "follow-up", sinceSha, findings };
   }
 
   /** Ist der Review-Agent für das Projekt an? (Für den Scheduler.) */
@@ -543,11 +621,26 @@ export class ReviewAgent {
    */
   async complete(input: { runId: Id; taskId: Id; commit: string; result: ReviewResult; members?: readonly { repoId: string; headSha: string }[] | undefined }): Promise<void> {
     const { runId, taskId, commit } = input;
-    const result: ReviewResult = input.result;
+    let result: ReviewResult = input.result;
+    let downgraded = 0;
     const unknownKeys = unknownCheckedKeys(result.checked);
     if (unknownKeys.length > 0) {
       const v = this.deps.versions?.();
       this.deps.log.warn("Worker und Server haben verschiedene Prüflisten (unbekannte Punkte werden nur angezeigt)", { taskId, unbekannt: unknownKeys.join(", ").slice(0, 200), ...(v?.server ? { server: v.server.slice(0, 12) } : {}), ...(v && v.workers.length > 0 ? { worker: v.workers.map((w) => w.slice(0, 12)).join(", ") } : {}) });
+    }
+    const taskForScope = await this.deps.uow.read.tasks.get(taskId);
+    // Folgerunde: Herabstufung nur mit der Angabe des Workers zu den geänderten Zeilen (ohne sie, z. B. älterer Worker, bleibt alles wie gemeldet)
+    if (taskForScope && result.changedLines !== undefined && (result.findings ?? []).length > 0 && this.followUpScope(taskForScope.projectId) === "fix" && (await this.latestFor(taskId)) !== undefined) {
+      const project0 = await this.deps.uow.read.projects.get(taskForScope.projectId);
+      let group: { known: ReadonlySet<string>; first: string } | undefined;
+      if (project0) {
+        const prs = await this.prsOfTask(taskForScope, project0);
+        const known = new Set(prs.flatMap((p) => (p.repoId === undefined ? [] : [p.repoId])));
+        if (known.size > 0) group = { known, first: (prs.find((p) => p.main === true) ?? prs[0])?.repoId ?? "" };
+      }
+      const enforced = enforceFollowUpScope(result.findings ?? [], result.changedLines, group);
+      downgraded = enforced.downgraded;
+      result = { ...result, findings: enforced.findings };
     }
     await this.mutate((s) => {
       s.results[runId] = { taskId, commit, at: this.deps.now().toISOString(), findings: result.findings ?? [], ...(result.checked === undefined ? {} : { checked: result.checked }), ...(result.notice === undefined ? {} : { notice: result.notice }), ...(input.members === undefined || input.members.length === 0 ? {} : { members: input.members.map((m) => ({ repoId: m.repoId, headSha: m.headSha })) }) };
@@ -572,7 +665,7 @@ export class ReviewAgent {
     }
     await this.stat(runId, task, project, commit, mode, result, invalid);
     await this.learn(task, project, mode, result.findings ?? []);
-    await this.comment(task, project, commit, result, invalid && mode === "gate");
+    await this.comment(task, project, commit, result, invalid && mode === "gate", downgraded);
     if ((mode === "gate" || mode === "fix") && this.autoChanges(project.id)) await this.autoRound(input.runId, task, project, commit, result.findings ?? []);
     else if (mode === "gate") await this.gate(task, commit, result.findings ?? []);
     else if (mode === "fix") await this.fixRound(input.runId, task, project, commit, result.findings ?? []);
@@ -614,7 +707,7 @@ export class ReviewAgent {
     }
   }
 
-  private async comment(task: Task, project: Project, commit: string, result: ReviewResult, invalidNote = false): Promise<void> {
+  private async comment(task: Task, project: Project, commit: string, result: ReviewResult, invalidNote = false, downgraded = 0): Promise<void> {
     try {
       const prs = await this.prsOfTask(task, project);
       const known = new Set(prs.flatMap((p) => (p.repoId === undefined ? [] : [p.repoId])));
@@ -623,7 +716,7 @@ export class ReviewAgent {
         const entry = this.deps.scm.get(pr.scmPlugin);
         if (!entry) continue;
         if (pr.repoId === undefined) {
-          await entry.scm.comment(pr.repoUrl, pr.number, withMarker(commentText(commit, result, invalidNote), "review", task.id));
+          await entry.scm.comment(pr.repoUrl, pr.number, withMarker(commentText(commit, result, invalidNote, downgraded), "review", task.id));
           continue;
         }
         // Gruppe: Kommentar je PR mit den Befunden dieses Repos (der Präfix `<repo-id>:` fällt weg); Fehler eines PR halten die anderen nicht auf
@@ -631,7 +724,7 @@ export class ReviewAgent {
           const split = splitRepoFile(f.file, known, first);
           return split.repoId === pr.repoId ? [{ ...f, file: split.file }] : [];
         });
-        const text = commentText(pr.headSha ?? commit, { ...result, findings: own }, invalidNote && pr.repoId === first);
+        const text = commentText(pr.headSha ?? commit, { ...result, findings: own }, invalidNote && pr.repoId === first, pr.repoId === first ? downgraded : 0);
         const intro = `Gemeinsames Review der PR-Gruppe (Repo \`${pr.repoId}\`):\n\n`;
         try {
           await entry.scm.comment(pr.repoUrl, pr.number, withMarker(intro + text, "review", task.id));
