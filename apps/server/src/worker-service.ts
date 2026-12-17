@@ -194,7 +194,7 @@ const jobPayloadSchema = z.object({
   /** Reparatur der roten CI (Entscheidung 0022): nur bei build-Jobs, vom Server aus `ci.json` übernommen */
   fix: fixSchema.optional(),
   /** Review-Agent (Entscheidung 0022, Baustein C): nur bei review-Jobs; Kopf-Commit und Basis-Branch für den Diff */
-  review: z.object({ headSha: z.string(), base: z.string(), members: z.array(z.object({ repoId: z.string(), headSha: z.string(), base: z.string() })).optional() }).optional(),
+  review: z.object({ headSha: z.string(), base: z.string(), members: z.array(z.object({ repoId: z.string(), headSha: z.string(), base: z.string() })).optional(), /** Delta-Review nach Merge von main (`review.deltaAfterMerge`): Basis-Kopf und geänderte Stellen */ delta: z.object({ base: z.string(), changes: z.array(z.object({ file: z.string(), patch: z.string() })) }).optional() }).optional(),
   /** Planprüfung (Entscheidung 0029, Baustein C): nur bei plan-review-Jobs; Plan, Nummer des Prüfers (1..critics) und Runde */
   planReview: z.object({ planId: z.string(), variant: z.number().int().min(0).optional(), critic: z.number().int().min(1), round: z.number().int().min(1) }).optional(),
   /** Mehrere Planer als Varianten (Entscheidung 0036, Baustein C): nur bei plan-Jobs im Variantenmodus; Nummer des Planers (ab 1), Zahl der Planer und Runde */
@@ -228,7 +228,7 @@ export interface ClaimResult {
   /** Nur bei build-Jobs ohne `fix`, wenn der freigegebene Plan eine Prüfaufgabe ist: ohne Dateiänderung meldet der Worker `checkOutcome` statt eines Fehlschlags. Fehlt bei älteren Servern. */
   planOutcome?: "check";
   /** Nur bei review-Jobs: der Commit, der geprüft wird, und der Basis-Branch des Pull Requests */
-  review?: { headSha: string; base: string; members?: { repoId: string; headSha: string; base: string }[]; ci?: ReviewCi; /** Plan-Abgleich des Builds (entschärft, gekürzt), wenn der Server ihn kennt */ planCheck?: PlanCheckView; /** Vorschau des Builds (Routen, Zahl der Bilder, ob der Reviewer sie sehen kann) */ preview?: ReviewPreviewInfo };
+  review?: { headSha: string; base: string; members?: { repoId: string; headSha: string; base: string }[]; /** Delta-Review nach Merge von main (`review.deltaAfterMerge`): nur die geänderten Stellen prüfen */ delta?: { base: string; changes: { file: string; patch: string }[] }; ci?: ReviewCi; /** Plan-Abgleich des Builds (entschärft, gekürzt), wenn der Server ihn kennt */ planCheck?: PlanCheckView; /** Vorschau des Builds (Routen, Zahl der Bilder, ob der Reviewer sie sehen kann) */ preview?: ReviewPreviewInfo };
   /** Nur bei plan-review-Jobs: der Plan (der jüngste in `plans`), die Nummer des Prüfers (1..critics, `critics` insgesamt) und die Runde */
   planReview?: { planId: Id; variant?: number; variants?: number; critic: number; critics: number; round: number; /** Der Plan ist als Prüfaufgabe gekennzeichnet */ check?: true; /** Text der Zerlegung, wenn der Plan eine Zerlegung ist (Entscheidung 0040) */ splitText?: string };
   /** Nur bei plan-Jobs im Variantenmodus (mindestens zwei aktive Planer): Nummer dieses Planers (ab 1) und Zahl der Planer; der Schwerpunkt steht in `agentOptions.focus` */
@@ -357,7 +357,7 @@ export interface WorkerServiceDeps {
   /** Merkt die vom Worker gemeldeten Skills je Projekt (nur Datei im dataDir); ohne: die Meldung wird angenommen und verworfen */
   projectSkills?: Pick<ProjectSkills, "set">;
   /** Review-Agent (Entscheidung 0022, Baustein C); ohne: keine review-Jobs, keine Reaktion auf geöffnete PRs */
-  review?: Pick<ReviewAgent, "notePush" | "begin" | "complete" | "baseOf"> & Partial<Pick<ReviewAgent, "ciFor" | "membersOf" | "planCheckFor" | "notePlanCheck">>;
+  review?: Pick<ReviewAgent, "notePush" | "begin" | "complete" | "baseOf"> & Partial<Pick<ReviewAgent, "ciFor" | "deltaFailed" | "deltaFor" | "membersOf" | "planCheckFor" | "notePlanCheck">>;
   /** Ist das Projekt pausiert (`project.paused`)? Dann werden fällige Jobs seiner Aufgaben zurückgestellt; ohne: nie */
   paused?: (projectId: Id) => boolean;
   /** Planung mit Prüfern (Entscheidung 0029, Baustein C); ohne: kein Prüfer-Ablauf */
@@ -602,7 +602,8 @@ export class WorkerService {
       });
       const fix = candidate.kind === "build" ? await this.deps.ci?.pendingFor(candidate.task.id) : undefined;
       const members = candidate.kind === "review" && candidate.commit !== undefined ? await this.deps.review?.membersOf?.(candidate.task).catch(() => undefined) : undefined;
-      const review = candidate.kind === "review" && candidate.commit !== undefined ? { headSha: candidate.commit, base: this.deps.review?.baseOf(candidate.project) ?? "main", ...(members ? { members } : {}) } : undefined;
+      const delta = candidate.kind === "review" && candidate.commit !== undefined && !members ? await this.deps.review?.deltaFor?.(candidate.task.id, candidate.commit).catch(() => undefined) : undefined;
+      const review = candidate.kind === "review" && candidate.commit !== undefined ? { headSha: candidate.commit, base: this.deps.review?.baseOf(candidate.project) ?? "main", ...(members ? { members } : {}), ...(delta ? { delta } : {}) } : undefined;
       const payload: JobPayload = {
         taskId: candidate.task.id,
         projectId: candidate.project.id,
@@ -1670,7 +1671,7 @@ export class WorkerService {
         if (!FINISHED.has(run.status)) await tx.runs.update(run.id, { status: "queued", summary: input.error });
         return { retry: true, attempts, retryAfter };
       }
-      await this.finalFailure(tx, out, { jobId, token: input.lockToken, run, taskId: run.taskId, error: input.error }, defer, payload.data.planReview, payload.data.learner ? { job: payload.data.learner, projectId: payload.data.projectId } : undefined, payload.data.answerer, payload.data.planner, payload.data.automation ? { projectId: payload.data.projectId, automationId: payload.data.automation.automationId } : undefined);
+      await this.finalFailure(tx, out, { jobId, token: input.lockToken, run, taskId: run.taskId, error: input.error }, defer, payload.data.planReview, payload.data.learner ? { job: payload.data.learner, projectId: payload.data.projectId } : undefined, payload.data.answerer, payload.data.planner, payload.data.automation ? { projectId: payload.data.projectId, automationId: payload.data.automation.automationId } : undefined, payload.data.review?.headSha);
       return { retry: false, attempts };
     });
     await this.runDeferred(defer);
@@ -1689,6 +1690,7 @@ export class WorkerService {
     answerer?: { round: number; agent: number },
     planner?: { number: number; of: number; round: number },
     automation?: { projectId: Id; automationId: Id },
+    reviewHead?: string,
   ): Promise<void> {
     await tx.jobs.fail(f.jobId, f.token, f.error);
     if (!FINISHED.has(f.run.status)) {
@@ -1720,7 +1722,12 @@ export class WorkerService {
       return;
     }
     // Ein gescheiterter Review ändert die Aufgabe nicht: Sie bleibt `in-review`, der Mensch prüft den PR wie sonst.
-    if (f.run.phase === "review") return;
+    if (f.run.phase === "review") {
+      // Delta-Review (`review.deltaAfterMerge`): Scheitert der Job, gilt der Kopf als ungeprüft; dann läuft ein volles Review.
+      const reviewer = this.deps.review;
+      if (reviewer?.deltaFailed && reviewHead !== undefined) defer.push(() => reviewer.deltaFailed?.(f.taskId, reviewHead) ?? Promise.resolve());
+      return;
+    }
     // Ein gescheiterter Prüfer zählt als nicht bestanden (Hinweis), die Aufgabe bleibt `planning`: Die Planprüfung entscheidet, nie eine Endlosschleife.
     if (f.run.phase === "plan-review") {
       const planReviews = this.deps.planReviews;

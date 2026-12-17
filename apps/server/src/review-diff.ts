@@ -50,7 +50,7 @@ export interface ScmDiff {
 
 /** Zusatz des GitHub-Plugins außerhalb des SDK */
 type Diffing = { getPullRequestDiff(repoUrl: string, number: number, opts?: { maxFiles?: number; maxFileBytes?: number; maxTotalBytes?: number }): Promise<ScmDiff> };
-const canDiff = (scm: ScmProvider): scm is ScmProvider & Diffing => typeof (scm as Partial<Diffing>).getPullRequestDiff === "function";
+export const canDiff = (scm: ScmProvider): scm is ScmProvider & Diffing => typeof (scm as Partial<Diffing>).getPullRequestDiff === "function";
 
 // ---- Patch lesen (unified diff / format-patch) -----------------------------------
 
@@ -212,7 +212,7 @@ export interface ChangesRepo {
   /** Befunde ohne Datei oder Zeile im Diff, auch veraltete */
   general: ChangesFinding[];
   checks: ChangesCheck[];
-  review: { commit: string; at: string; notice?: string; stale: boolean } | null;
+  review: { commit: string; at: string; notice?: string; /** `delta`: Delta-Review nach Merge von main (nur die geänderten Stellen; die Befunde des letzten vollen Reviews sind eingerechnet) */ mode?: "delta"; stale: boolean } | null;
 }
 
 export interface ChangesView {
@@ -305,7 +305,7 @@ export class ReviewChanges {
     const known = new Set(refs.map((r) => r.repoId));
     for (const repo of repos) {
       markCi(repo);
-      repo.review = stored === undefined ? null : { commit: stored.commit, at: stored.at, ...(stored.notice === undefined ? {} : { notice: stored.notice }), stale: repo.headSha === undefined || repo.headSha !== stored.commit };
+      repo.review = stored === undefined ? null : { commit: stored.commit, at: stored.at, ...(stored.notice === undefined ? {} : { notice: stored.notice }), ...(stored.mode === "delta" ? { mode: "delta" as const } : {}), stale: repo.headSha === undefined || repo.headSha !== stored.commit };
       if (stored === undefined) continue;
       for (const f of stored.findings) {
         const { repoId, file } = splitRepo(f.file, known, refs[0]?.repoId ?? "");

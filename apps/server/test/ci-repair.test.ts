@@ -866,6 +866,130 @@ describe("Review für fremde Pushes", () => {
   });
 });
 
+describe("review.deltaAfterMerge: eigener Diff statt Dateiliste nach fremdem Kopf", () => {
+  const OWN = "a".repeat(40);
+  const SHA2 = "2".repeat(40);
+  const doneReview = async (h: Harness, c: ClaimResult | undefined) => { expect(c).toBeDefined(); const r = await h.worker(`/jobs/${c!.job.id}/complete`, { lockToken: c!.job.lockToken, result: { summary: "Review fertig", review: { findings: [] } } }); expect(r.status).toBe(200); };
+  const reviewState = (h: Harness) => JSON.parse(readFileSync(join(h.dataDir, "review-agent.json"), "utf8")) as { tasks: Record<string, { pending?: string; reviewed: string[]; pendingDelta?: { base: string } ; prHunks?: { commit: string } }> };
+  const foreignNotes = (h: Harness) => comments(h).filter((b) => b.includes("quine:review-foreign"));
+  const patch = (line: string, at = 1) => `@@ -${at},2 +${at},3 @@\n kontext\n+${line}\n ende`;
+  const diff = (head: string, files: Record<string, string>) => ({ headSha: head, files: Object.entries(files).map(([path, p]) => ({ path, status: "modified", additions: 1, deletions: 0, patch: p })), truncated: false, omittedFiles: 0 });
+
+  async function start(opts: { on?: boolean; withDiff?: boolean } = {}) {
+    const h = await setup({ scmWithMerge: true, scmWithCompare: true, ...(opts.withDiff === false ? {} : { scmWithDiff: true }) });
+    const { t, pr } = await inReview(h, {}, { "review.agent": "advise", "review.deltaAfterMerge": opts.on !== false });
+    h.scm.files = { [pr]: ["src/a.ts", "src/b.ts"] };
+    h.scm.diffs = { [pr]: diff(OWN, { "src/a.ts": patch("eigene Zeile A"), "src/b.ts": patch("eigene Zeile B") }) };
+    await doneReview(h, await h.claim({ kinds: ["review"] }));
+    return { h, t, pr };
+  }
+  const merge = async (h: Harness, pr: number, files: Record<string, string>, mainFiles: string[]) => {
+    h.scm.diffs = { [pr]: diff(SHA2, files) };
+    h.scm.compare = { [`${OWN}..${SHA2}`]: mainFiles };
+    checks(h, pr, SHA2, [run(1, "build", "success")]);
+    await poll(h);
+    await poll(h);
+  };
+
+  it("merkt beim Review die Hunks des Kopfs", async () => {
+    const { h, t } = await start();
+    expect(reviewState(h).tasks[t.id]?.prHunks?.commit).toBe(OWN);
+  });
+
+  it("eigener Diff unverändert (Hunk nur verschoben), obwohl main dieselbe Datei änderte: kein Review, Vermerk", async () => {
+    const { h, t, pr } = await start();
+    await merge(h, pr, { "src/a.ts": patch("eigene Zeile A", 40), "src/b.ts": patch("eigene Zeile B") }, ["src/a.ts"]);
+    expect(await h.claim({ kinds: ["review"] })).toBeUndefined();
+    expect(reviewState(h).tasks[t.id]).toMatchObject({ reviewed: [OWN, SHA2], prHunks: { commit: SHA2 } });
+    expect(reviewState(h).tasks[t.id]?.pending).toBeUndefined();
+    expect(foreignNotes(h)).toHaveLength(1);
+    expect(foreignNotes(h)[0]).toContain("eigenen Diff");
+    expect(foreignNotes(h)[0]).toContain("kein Review nötig");
+  });
+
+  it("Diff nur in Konfliktstellen (Datei, die auch main änderte): Delta-Review mit geänderten Stellen, Vermerk", async () => {
+    const { h, t, pr } = await start();
+    await merge(h, pr, { "src/a.ts": patch("aufgelöste Zeile A"), "src/b.ts": patch("eigene Zeile B") }, ["src/a.ts"]);
+    expect(reviewState(h).tasks[t.id]).toMatchObject({ pending: SHA2, pendingDelta: { base: OWN } });
+    expect(foreignNotes(h)).toHaveLength(1);
+    expect(foreignNotes(h)[0]).toContain("Delta-Review angestoßen");
+    const claim = await h.claim({ kinds: ["review"] });
+    expect(claim?.review).toMatchObject({ headSha: SHA2, delta: { base: OWN } });
+    expect(claim?.review?.delta?.changes).toHaveLength(1);
+    expect(claim?.review?.delta?.changes[0]).toMatchObject({ file: "src/a.ts" });
+    expect(claim?.review?.delta?.changes[0]?.patch).toContain("aufgelöste Zeile A");
+  });
+
+  it("eigener Code darüber hinaus geändert (Datei, die main nicht änderte): volles Review ohne Delta", async () => {
+    const { h, t, pr } = await start();
+    await merge(h, pr, { "src/a.ts": patch("aufgelöste Zeile A"), "src/b.ts": patch("neu geschrieben B") }, ["src/a.ts"]);
+    expect(reviewState(h).tasks[t.id]).toMatchObject({ pending: SHA2 });
+    expect(foreignNotes(h)[0]).toContain("Volles Review");
+    const claim = await h.claim({ kinds: ["review"] });
+    expect(claim?.review).toMatchObject({ headSha: SHA2 });
+    expect(claim?.review?.delta).toBeUndefined();
+  });
+
+  it("neue Datei im PR-Diff: volles Review", async () => {
+    const { h, pr } = await start();
+    await merge(h, pr, { "src/a.ts": patch("eigene Zeile A"), "src/b.ts": patch("eigene Zeile B"), "src/c.ts": patch("neu") }, ["src/c.ts"]);
+    expect((await h.claim({ kinds: ["review"] }))?.review?.delta).toBeUndefined();
+  });
+
+  it("Einstellung aus: bisheriges Verhalten (main ändert PR-Datei: volles Review)", async () => {
+    const { h, t, pr } = await start({ on: false });
+    await merge(h, pr, { "src/a.ts": patch("eigene Zeile A", 40), "src/b.ts": patch("eigene Zeile B") }, ["src/a.ts"]);
+    expect(reviewState(h).tasks[t.id]).toMatchObject({ pending: SHA2 });
+    expect(reviewState(h).tasks[t.id]?.prHunks).toBeUndefined();
+    expect(foreignNotes(h)[0]).toContain("Review für fremden Push angestoßen");
+    expect((await h.claim({ kinds: ["review"] }))?.review?.delta).toBeUndefined();
+  });
+
+  it("Plugin ohne Patches: bisheriges Verhalten (Dateiliste)", async () => {
+    const { h, t, pr } = await start({ withDiff: false });
+    h.scm.compare = { [`${OWN}..${SHA2}`]: ["src/a.ts"] };
+    checks(h, pr, SHA2, [run(1, "build", "success")]);
+    await poll(h);
+    expect(reviewState(h).tasks[t.id]).toMatchObject({ pending: SHA2 });
+    expect(foreignNotes(h)[0]).toContain("Review für fremden Push angestoßen");
+    // reiner Merge ohne PR-Datei: wie heute ohne Review
+    const h2 = await start({ withDiff: false });
+    h2.h.scm.compare = { [`${OWN}..${SHA2}`]: ["docs/x.md"] };
+    checks(h2.h, h2.pr, SHA2, [run(1, "build", "success")]);
+    await poll(h2.h);
+    expect(reviewState(h2.h).tasks[h2.t.id]).toMatchObject({ reviewed: [OWN, SHA2] });
+  });
+
+  it("gekürzter Diff oder Fehler beim Diff-Holen: bisheriges Verhalten, nie ein Delta", async () => {
+    const a = await start();
+    a.h.scm.diffs = { [a.pr]: { ...diff(SHA2, { "src/a.ts": patch("x") }), truncated: true } };
+    a.h.scm.compare = { [`${OWN}..${SHA2}`]: ["src/a.ts"] };
+    checks(a.h, a.pr, SHA2, [run(1, "build", "success")]);
+    await poll(a.h);
+    expect(reviewState(a.h).tasks[a.t.id]).toMatchObject({ pending: SHA2 });
+    expect(reviewState(a.h).tasks[a.t.id]?.pendingDelta).toBeUndefined();
+    const b = await start();
+    b.h.scm.diffError = "Hoster kaputt";
+    b.h.scm.compare = { [`${OWN}..${SHA2}`]: ["src/a.ts"] };
+    checks(b.h, b.pr, SHA2, [run(1, "build", "success")]);
+    await poll(b.h);
+    expect(reviewState(b.h).tasks[b.t.id]).toMatchObject({ pending: SHA2 });
+    expect(reviewState(b.h).tasks[b.t.id]?.pendingDelta).toBeUndefined();
+  });
+
+  it("kein gemerkter Hunk-Stand (Diff beim Review nicht lesbar): volles Review", async () => {
+    const h = await setup({ scmWithMerge: true, scmWithCompare: true, scmWithDiff: true });
+    const { t, pr } = await inReview(h, {}, { "review.agent": "advise", "review.deltaAfterMerge": true });
+    h.scm.files = { [pr]: ["src/a.ts"] };
+    h.scm.diffError = "nicht lesbar";
+    await doneReview(h, await h.claim({ kinds: ["review"] }));
+    h.scm.diffError = undefined;
+    await merge(h, pr, { "src/a.ts": patch("eigene Zeile A", 40) }, ["src/a.ts"]);
+    expect(reviewState(h).tasks[t.id]).toMatchObject({ pending: SHA2 });
+    expect(reviewState(h).tasks[t.id]?.pendingDelta).toBeUndefined();
+  });
+});
+
 describe("Fremd-Prüfung mit dem Log von `pnpm -r test` (ANSI, Zeitstempel, Präfixe)", () => {
   const MAIN = "a".repeat(40);
   const E = "\u001b";

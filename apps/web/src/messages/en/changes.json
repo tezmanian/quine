@@ -32,6 +32,7 @@
     "truncated_one": "The diff is cut ({count} file missing, large files are truncated). The review here is incomplete.",
     "truncated_other": "The diff is cut ({count} files missing, large files are truncated). The review here is incomplete.",
     "reviewStale": "The agent's review belongs to commit {commit}, not to the current head. Its findings are therefore not shown at the line.",
+    "reviewDelta": "Delta review after a merge of main: the review agent checked only the changed spots. The findings of the last full review still apply and are listed here as well.",
     "noReview": "The review agent has not checked these changes yet.",
     "actions": "Actions",
     "requestLabel": "Request changes",

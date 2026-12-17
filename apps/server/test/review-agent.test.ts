@@ -1143,3 +1143,63 @@ describe("Review-Agent: offene Befunde (fix.reviewFirst)", () => {
     expect(notes[0]).not.toContain("keinem Lauf");
   });
 });
+
+describe("Review-Agent: Delta-Review (review.deltaAfterMerge)", () => {
+  const changes = [{ file: "src/a.ts", patch: "@@ -1 +1 @@\n-a\n+b" }];
+  const SHA_B = COMMIT("b");
+
+  it("noteDeltaHead: nur mit gültigem Ergebnis für den Basis-Kopf; sonst false (dann volles Review)", async () => {
+    const h = await setup();
+    const { t } = await inReview(h, "advise", COMMIT("a"));
+    const agent = (h.quine as unknown as { reviewAgent: ReviewAgent }).reviewAgent;
+    expect(await agent.noteDeltaHead(t.id, SHA_B, COMMIT("a"), changes)).toBe(false); // noch kein Ergebnis
+    await finishReview(h, (await claimReview(h))!, { findings: [] });
+    expect(await agent.noteDeltaHead(t.id, SHA_B, COMMIT("c"), changes)).toBe(false); // Basis ungeprüft
+    expect(await agent.noteDeltaHead(t.id, SHA_B, COMMIT("a"), changes)).toBe(true);
+    expect(await agent.noteDeltaHead(t.id, SHA_B, COMMIT("a"), changes)).toBe(false); // einmal je Kopf
+    expect(await agent.deltaFor(t.id, SHA_B)).toEqual({ base: COMMIT("a"), changes });
+    expect(await agent.deltaFor(t.id, COMMIT("c"))).toBeUndefined();
+  });
+
+  it("Job: der Claim trägt den Delta-Auftrag; Ergebnis mit mode delta, Kommentar „Delta-Review“, Befunde der Basis bleiben offen", async () => {
+    const h = await setup();
+    const { t } = await inReview(h, "advise", COMMIT("a"));
+    await finishReview(h, (await claimReview(h))!, { findings: [important({ reason: "Basis-Befund" })] });
+    const agent = h.quine.reviewAgent;
+    await agent.noteDeltaHead(t.id, SHA_B, COMMIT("a"), changes);
+    const claim = await claimReview(h);
+    expect(claim?.review).toMatchObject({ headSha: SHA_B, delta: { base: COMMIT("a"), changes } });
+    expect(await agent.deltaFor(t.id, SHA_B)).toBeUndefined(); // vergeben
+    const done = await finishReview(h, claim!, { findings: [minor({ reason: "Delta-Befund" })] });
+    expect(done.status).toBe(200);
+    const stored = await agent.resultOf(claim!.run.id);
+    expect(stored).toMatchObject({ mode: "delta", baseCommit: COMMIT("a"), commit: SHA_B });
+    expect(stored?.findings.map((f) => f.reason)).toEqual(["Delta-Befund"]); // gespeichert wird nur das eigene Ergebnis
+    const effective = await agent.reviewFor(t.id, SHA_B);
+    expect(effective?.findings.map((f) => f.reason).sort()).toEqual(["Basis-Befund", "Delta-Befund"]);
+    expect((await agent.latestFor(t.id))?.findings).toHaveLength(2);
+    const text = comments(h).at(-1) ?? "";
+    expect(text).toContain("Delta-Review des Agenten");
+    expect(text).toContain("Delta-Befund");
+    expect(text).not.toContain("Basis-Befund");
+  });
+
+  it("commentText mit Basis nennt das Delta-Review", () => {
+    expect(commentText(COMMIT("b"), { findings: [] }, false, COMMIT("a"))).toContain("Delta-Review des Agenten");
+    expect(commentText(COMMIT("b"), { findings: [] })).toContain("Review des Agenten (Commit");
+  });
+
+  it("gescheiterter Delta-Job (Worker-Fehler): volles Review wird vorgemerkt", async () => {
+    const h = await setup();
+    const { t } = await inReview(h, "advise", COMMIT("a"));
+    await finishReview(h, (await claimReview(h))!, { findings: [] });
+    await h.quine.reviewAgent.noteDeltaHead(t.id, SHA_B, COMMIT("a"), changes);
+    const claim = await claimReview(h);
+    const r = await h.worker(`/jobs/${claim!.job.id}/fail`, { lockToken: claim!.job.lockToken, error: "Agent abgestürzt", retry: false });
+    expect(r.status).toBe(200);
+    expect(await h.quine.reviewAgent.pendingCommit(t.id)).toBe(SHA_B);
+    const again = await claimReview(h);
+    expect(again?.review).toMatchObject({ headSha: SHA_B });
+    expect(again?.review?.delta).toBeUndefined();
+  });
+});
