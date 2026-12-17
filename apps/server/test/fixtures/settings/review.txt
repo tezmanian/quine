@@ -1,6 +1,7 @@
 review.agent
 review.changes
 review.followUps
+review.followUpScope
 review.fixRounds
 review.runTests
 review.testCommand
