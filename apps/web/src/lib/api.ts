@@ -27,6 +27,10 @@ import type {
   AgentSecretsView,
   AgentsView,
   AuditPageView,
+  AutomationInputBody,
+  AutomationRunView,
+  AutomationView,
+  AutomationsView,
   ChangesView,
   ChatOrigin,
   ClarificationView,
@@ -468,3 +472,13 @@ export const putAgentSecret = (name: string, value: string, projectId?: string):
   serverFetch(agentSecretPath(name, projectId), { method: "PUT", body: { value } });
 export const deleteAgentSecret = (name: string, projectId?: string): Promise<void> => serverFetch(agentSecretPath(name, projectId), { method: "DELETE" });
 export const testAgentSecret = (name: string, projectId?: string): Promise<AgentSecretTestView> => serverFetch(`${agentSecretPath(name, projectId)}/test`, { method: "POST", body: {} });
+
+// ---- Automatisierungen (Entscheidung 0047, Baustein C) ----
+const automationsPath = (projectId: string): string => `/api/projects/${enc(projectId)}/automations`;
+export const getAutomations = (projectId: string): Promise<AutomationsView> => serverFetch(automationsPath(projectId));
+export const createAutomation = (projectId: string, body: AutomationInputBody): Promise<AutomationView> => serverFetch(automationsPath(projectId), { method: "POST", body });
+export const updateAutomation = (projectId: string, id: string, body: Partial<Omit<AutomationInputBody, "type">>): Promise<AutomationView> =>
+  serverFetch(`${automationsPath(projectId)}/${enc(id)}`, { method: "PATCH", body });
+export const deleteAutomation = (projectId: string, id: string): Promise<void> => serverFetch(`${automationsPath(projectId)}/${enc(id)}`, { method: "DELETE" });
+export const runAutomation = (projectId: string, id: string): Promise<{ requestedAt: string }> => serverFetch(`${automationsPath(projectId)}/${enc(id)}/run`, { method: "POST", body: {} });
+export const getAutomationRuns = (projectId: string, id: string): Promise<{ runs: AutomationRunView[] }> => serverFetch(`${automationsPath(projectId)}/${enc(id)}/runs`);

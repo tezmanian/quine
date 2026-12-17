@@ -4,6 +4,7 @@ import agents from "./agents.json";
 import analyzer from "./analyzer.json";
 import audit from "./audit.json";
 import autoMerge from "./autoMerge.json";
+import automations from "./automations.json";
 import board from "./board.json";
 import changes from "./changes.json";
 import chat from "./chat.json";
@@ -41,6 +42,7 @@ export const AREAS = {
   analyzer,
   audit,
   autoMerge,
+  automations,
   board,
   changes,
   chat,
