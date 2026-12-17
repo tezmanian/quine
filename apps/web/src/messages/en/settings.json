@@ -909,7 +909,16 @@
     },
     "quality_audit_command": {
       "label": "Security scan: command",
-      "description": "Shell command with JSON output in the format of pnpm audit --json. Empty = check skipped. Runs only in the sandbox, without credentials."
+      "description": "Shell command whose JSON output is in the format of the setting quality.audit.format. Empty = check skipped. Runs only in the sandbox, without credentials."
+    },
+    "quality_audit_format": {
+      "label": "Security scan: format",
+      "description": "Format of the command output. The scorecard reads it with the same parsers as the audit automations. Unreadable output counts as not run, never as no findings. When you change it, the state of main is recorded anew.",
+      "options": {
+        "composer-audit": "composer audit",
+        "npm-audit": "npm audit / pnpm audit",
+        "osv": "OSV-Scanner"
+      }
     },
     "quality_docs_level": {
       "label": "Docs: level",

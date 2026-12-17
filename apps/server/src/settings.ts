@@ -5,7 +5,7 @@ import { z } from "zod";
 import { DEFAULT_BRANCH_TEMPLATE, SAMPLE_BRANCH_VARS, validateTemplate } from "@quine/core";
 import type { Id, Logger } from "@quine/plugin-sdk";
 import type { Actor } from "./auth.js";
-import { SEVERITIES } from "./audit-parsers.js";
+import { AUDIT_FORMATS, SEVERITIES } from "./audit-parsers.js";
 import { GROUPINGS, validateLabelList } from "./audit-tickets.js";
 import { ApiError } from "./errors.js";
 import { MAX_SCHEDULE_WINDOWS_LENGTH, SCHEDULE_APPLY_TO, isValidTimeZone, parseWindows, resolveTimeZone, validateWindows, type ScheduleApplyTo, type ScheduleConfig } from "./schedule.js";
@@ -943,9 +943,21 @@ export const REGISTRY: readonly SettingDef[] = [
     maxLength: 1000,
     label: "Sicherheits-Scan: Befehl",
     description:
-      "Shell-Befehl mit JSON-Ausgabe im Format von pnpm audit --json. Leer = Prüfung übersprungen. Läuft nur in der Sandbox, ohne Zugangsdaten.",
+      "Shell-Befehl mit JSON-Ausgabe im Format der Einstellung quality.audit.format. Leer = Prüfung übersprungen. Läuft nur in der Sandbox, ohne Zugangsdaten.",
     section: "quality",
     messages: { string: "quality.audit.command muss ein Text sein", max: "quality.audit.command darf höchstens 1000 Zeichen lang sein" },
+  }),
+  choiceSetting({
+    key: "quality.audit.format",
+    scope: "project",
+    options: [...AUDIT_FORMATS],
+    optionLabels: { "composer-audit": "composer audit", "npm-audit": "npm audit / pnpm audit", osv: "OSV-Scanner" },
+    default: "npm-audit",
+    label: "Sicherheits-Scan: Format",
+    description:
+      "Format der Ausgabe des Befehls. Die Scorecard liest sie mit denselben Parsern wie die Audit-Automatisierungen. Unlesbare Ausgabe zählt als nicht ausgeführt, nie als keine Befunde. Bei einem Wechsel wird der Stand von main neu aufgenommen.",
+    section: "quality",
+    messages: { choice: "quality.audit.format muss composer-audit, npm-audit oder osv sein" },
   }),
   choiceSetting({
     key: "quality.docs.level",
