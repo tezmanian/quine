@@ -13,7 +13,7 @@ describe("Review-Prompt: Runden bei review.followUpScope", () => {
   it("ohne followUp (full): keine Zusätze, Prompt wie bisher", () => {
     const text = prompt();
     expect(text).not.toContain("first review round");
-    expect(text).not.toContain("Follow-up round");
+    expect(text).not.toContain("Your job is to check the FIX"); // "Follow-up round:" steht schon im bestehenden Abschnitt zu Fix-Läufen
     expect(text).not.toContain("PREVIOUS FINDINGS");
     expect(text).not.toContain("exception");
     expect(text).toBe(reviewPrompt(task, plans, { ...base, followUp: undefined }, undefined, NONCE));
