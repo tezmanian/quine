@@ -174,6 +174,18 @@ describe("prepareSubagents (temporäres Git-Repo)", () => {
     expect(r.names).toHaveLength(SUBAGENT_LIMITS.maxAgents);
     expect(r.notes.some((n) => n.includes("Obergrenze"))).toBe(true);
   });
+  it("begrenzt die Länge des --agents-JSON über alle Definitionen", async () => {
+    const dir = tmp();
+    await git(dir, "init", "--quiet", "-b", "main");
+    for (const n of ["a", "b", "c"]) write(dir, `.claude/agents/${n}.md`, `---\ndescription: d\n---\n${"x".repeat(50 * 1024)}\n`);
+    await git(dir, "add", "-A");
+    await git(dir, "commit", "--quiet", "-m", "m");
+    await git(dir, "update-ref", SKILLS_REF, "HEAD");
+    const r = await prepareSubagents(new LocalWorkspace(dir));
+    expect(r.names).toEqual(["a"]);
+    expect(Buffer.byteLength(r.json!, "utf8")).toBeLessThanOrEqual(SUBAGENT_LIMITS.maxJsonBytes);
+    expect(r.notes.filter((n) => n.includes("--agents-JSON"))).toHaveLength(2);
+  });
 });
 
 describe("buildClaudeArgs mit --agents", () => {

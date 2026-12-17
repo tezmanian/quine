@@ -22,6 +22,8 @@ export const SUBAGENT_LIMITS = {
   maxAgents: 50,
   maxFileBytes: 64 * 1024,
   maxTotalBytes: 512 * 1024,
+  /** Länge des erzeugten `--agents`-JSON über beide Quellen; ein argv-Element darf unter Linux höchstens 128 KiB haben (MAX_ARG_STRLEN) */
+  maxJsonBytes: 96 * 1024,
 } as const;
 
 /** Felder, die erhalten bleiben (Allowlist) */
@@ -135,6 +137,20 @@ export function buildSubagentsJson(defs: readonly SubagentDef[]): string | undef
   return JSON.stringify(out);
 }
 
+/** Definitionen in Namensreihenfolge behalten, solange das erzeugte JSON in die Grenze passt; der Rest wird mit Hinweis ausgelassen */
+export function limitJson(defs: readonly SubagentDef[], notes: string[]): SubagentDef[] {
+  const kept: SubagentDef[] = [];
+  for (const d of defs) {
+    const json = buildSubagentsJson([...kept, d]);
+    if (json !== undefined && Buffer.byteLength(json, "utf8") > SUBAGENT_LIMITS.maxJsonBytes) {
+      notes.push(`Definition ${d.name} übersprungen: --agents-JSON würde ${SUBAGENT_LIMITS.maxJsonBytes} Bytes überschreiten`);
+      continue;
+    }
+    kept.push(d);
+  }
+  return kept;
+}
+
 export interface PreparedSubagents {
   /** `--agents`-JSON; `undefined` = keine Definitionen */
   json: string | undefined;
@@ -181,7 +197,7 @@ export async function prepareSubagents(ws: Workspace): Promise<PreparedSubagents
     const collection = await readSource(ws, COLLECTION_REF, COLLECTION_AGENTS_DIR, notes, "Sammlung");
     // Bei gleichem Namen gilt die Sammlung (wie bei Skills)
     const all = new Map([...repo, ...collection]);
-    const defs = [...all.values()].sort((a, b) => (a.name < b.name ? -1 : 1));
+    const defs = limitJson([...all.values()].sort((a, b) => (a.name < b.name ? -1 : 1)), notes);
     return { json: buildSubagentsJson(defs), names: defs.map((d) => d.name), notes };
   } catch (e) {
     return { json: undefined, names: [], notes: [...notes, `keine Definitionen: ${(e as Error).message}`] };
