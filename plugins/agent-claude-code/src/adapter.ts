@@ -3,6 +3,7 @@ import { hideWorktreeAgents, restoreWorktreeAgents, type HiddenAgents, type Rest
 import { ArgumentError, READ_TOOLS_MARKER, buildClaudeArgs, buildEnv, isUuid, mcpConfigJson } from "./args.js";
 import { probeMcpTools, type McpProbeResult } from "./mcp-probe.js";
 import { prepareSkills } from "./skills.js";
+import { prepareSubagents } from "./subagents.js";
 import { StreamTranslator } from "./translate.js";
 
 export const TOKEN_SECRET = "CLAUDE_CODE_OAUTH_TOKEN";
@@ -130,7 +131,18 @@ export class ClaudeCodeAdapter implements AgentAdapter {
       // der Nachweis über `init.agents` und die Sperre `Agent(<name>)` steht aber noch aus (VERIFIED.md); bis A–C gemergt und belegt sind, gibt das
       // Plugin `Task`/`Agent` nie frei (`capabilities.subagents` = false). Das Feld `AgentTask.subagents` des Workers wird bewusst nicht ausgewertet.
       if ((task as AgentTask & { subagents?: unknown }).subagents !== undefined) yield { type: "message", text: "Subagents: vom Plugin nicht unterstützt, das Werkzeug bleibt gesperrt" };
-      const args = buildClaudeArgs(task, mcpConfig, skills.args, readOnly);
+      // Baustein D: Definitionen nur bei gültigem `subagents.max` (1–8), nur aus Standard-Branch und Sammlung, gesäubert; Fehler ⇒ keine (fail closed).
+      // Die Umgebungsvariablen (Tiefe, Parallelität) setzt Baustein B (#524), nicht dieses Plugin-Teil.
+      let agentsJson: string | undefined;
+      const subMax = (task as AgentTask & { subagents?: { max?: unknown } }).subagents?.max;
+      if (typeof subMax === "number" && Number.isInteger(subMax) && subMax >= 1 && subMax <= 8) {
+        const subs = await prepareSubagents(ws);
+        for (const note of subs.notes) yield { type: "message", text: `Subagents: ${redact(note)}` };
+        if (subs.json !== undefined) yield { type: "message", text: `Subagents: Definitionen aus Standard-Branch/Sammlung: ${redact(subs.names.join(", "))}` };
+        agentsJson = subs.json;
+        if (entry.cancelled) return void (yield failed("Lauf abgebrochen"));
+      }
+      const args = buildClaudeArgs(task, mcpConfig, skills.args, readOnly, agentsJson);
       this.log.info("Claude-Code-Lauf startet", { runId: task.runId, phase: task.phase, mcpServers: servers, model: task.model, effort: task.effort, skills: task.skills?.mode, skillNames: skills.args?.names?.length });
       proc = ws.spawn(["claude", ...args], { env: buildEnv(token, configDir), stdin: task.prompt, timeoutMs: this.timeoutMs });
       entry.proc = proc;
