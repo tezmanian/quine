@@ -452,6 +452,19 @@
       "label": "Review test time limit (minutes)",
       "description": "If the test run in review takes longer, the worker stops it and the result reads “time limit reached”. Stored in minutes."
     },
+    "review_waitForCi": {
+      "label": "Review only after CI has finished",
+      "description": "Do not wait (default): the review starts right after the push, even while CI is still running. Wait for finished CI: the review starts once all checks of the head have completed and receives the result per job. Wait for green CI: additionally, no review starts while CI is red; the CI repair runs first and the review only comes for the green head. If CI reports no checks, the review waits only briefly (2 minutes after the push). After `review.waitForCiMinutes` it runs in any case, with the note “CI not finished”.",
+      "options": {
+        "off": "Do not wait",
+        "green": "Wait for green CI",
+        "done": "Wait for finished CI"
+      }
+    },
+    "review_waitForCiMinutes": {
+      "label": "Longest wait for CI before review (minutes)",
+      "description": "Only applies when `review.waitForCi` is not “Do not wait”: if CI is not finished (or not green) after this time since the push, the review runs anyway; the reviewer notes “CI not finished”. Stored in minutes."
+    },
     "review_fixRounds": {
       "label": "Fix rounds after review",
       "description": "Applies to “Fix findings directly” and to “Review “Changes requested” = Automatic”: at most this many fixes per task triggered by the review agent. If important findings remain, Quine comments in the pull request and the task stays in review. The rounds count towards the fixes per task. A change request or /quine order from a human resets the counter. 0 = the review agent triggers no fix (comment only)."

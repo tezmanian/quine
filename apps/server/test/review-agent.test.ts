@@ -1143,3 +1143,153 @@ describe("Review-Agent: offene Befunde (fix.reviewFirst)", () => {
     expect(notes[0]).not.toContain("keinem Lauf");
   });
 });
+
+describe("Review-Agent: review.waitForCi (reviewCommit, noteCi)", () => {
+  const T0 = Date.parse("2026-12-08T10:00:00Z");
+  const task = { id: "t1", projectId: "p1", status: "in-review" } as never;
+  interface Opts {
+    mode?: string;
+    minutes?: number;
+    repair?: boolean;
+    members?: { repoId: string; headSha: string }[];
+  }
+  /** Agent mit Fake-Uhr (`clock.ms`), festen Einstellungen und einer Stub-CI, die `repair` als „Reparatur erwartet“ meldet */
+  const make = (o: Opts = {}) => {
+    const clock = { ms: T0 };
+    const agent = new ReviewAgent({
+      uow: { read: { tasks: { get: async () => ({ id: "t1", projectId: "p1", status: "in-review" }) } } } as never,
+      settings: { resolve: (def: { key: string }) => ({ value: def.key === "review.waitForCi" ? (o.mode ?? "off") : def.key === "review.waitForCiMinutes" ? (o.minutes ?? 30) : "advise", source: "default" }) } as never,
+      scm: {} as never,
+      dataDir: tempDir(),
+      now: () => new Date(clock.ms),
+      log: silentLogger,
+      ...(o.members ? { prGroups: { get: async () => ({ members: o.members!.map((m, i) => ({ ...m, mergeOrder: i, scmPlugin: "x", repoUrl: "u", number: i + 1, base: "main" })) }) } as never } : {}),
+    });
+    agent.setFixes({ repairExpected: async () => o.repair ?? true } as never);
+    return { agent, clock };
+  };
+  const min = (n: number): number => n * 60_000;
+
+  it("off (Standard): wie pendingCommit, auch bei laufender CI", async () => {
+    const { agent } = make();
+    await agent.notePush("t1", COMMIT("a"));
+    agent.noteCi("t1", COMMIT("a"), undefined, "running");
+    expect(await agent.reviewCommit(task)).toBe(COMMIT("a"));
+  });
+
+  it("done: wartet bei laufender CI, gibt bei fertiger auch roter CI frei", async () => {
+    const { agent } = make({ mode: "done" });
+    await agent.notePush("t1", COMMIT("a"));
+    agent.noteCi("t1", COMMIT("a"), undefined, "running");
+    expect(await agent.reviewCommit(task)).toBeUndefined();
+    agent.noteCi("t1", COMMIT("a"), undefined, "done", ["test"]);
+    expect(await agent.reviewCommit(task)).toBe(COMMIT("a"));
+    expect(agent.takeNotFinished("t1", COMMIT("a"))).toBe(false);
+  });
+
+  it("Zeitgrenze: nach review.waitForCiMinutes frei, mit Vermerk „nicht fertig“ (einmal abfragbar)", async () => {
+    const { agent, clock } = make({ mode: "done", minutes: 20 });
+    await agent.notePush("t1", COMMIT("a"));
+    agent.noteCi("t1", COMMIT("a"), undefined, "running");
+    clock.ms = T0 + min(19);
+    expect(await agent.reviewCommit(task)).toBeUndefined();
+    clock.ms = T0 + min(20);
+    expect(await agent.reviewCommit(task)).toBe(COMMIT("a"));
+    expect(agent.takeNotFinished("t1", COMMIT("a"))).toBe(true);
+    expect(agent.takeNotFinished("t1", COMMIT("a"))).toBe(false);
+  });
+
+  it("green: rote CI sperrt (Reparatur erwartet), grüner Kopf gibt frei", async () => {
+    const { agent } = make({ mode: "green" });
+    await agent.notePush("t1", COMMIT("a"));
+    agent.noteCi("t1", COMMIT("a"), undefined, "done", ["test"]);
+    expect(await agent.reviewCommit(task)).toBeUndefined();
+    // die Reparatur pusht einen neuen Kopf: er ersetzt den gesperrten Commit
+    await agent.notePush("t1", COMMIT("b"));
+    expect(await agent.pendingCommit("t1")).toBe(COMMIT("b"));
+    agent.noteCi("t1", COMMIT("b"), undefined, "running");
+    expect(await agent.reviewCommit(task)).toBeUndefined();
+    agent.noteCi("t1", COMMIT("b"), undefined, "done");
+    expect(await agent.reviewCommit(task)).toBe(COMMIT("b"));
+  });
+
+  it("green + rot, aber keine Reparatur mehr erwartet (Auflöser): frei ohne Vermerk", async () => {
+    const { agent } = make({ mode: "green", repair: false });
+    await agent.notePush("t1", COMMIT("a"));
+    agent.noteCi("t1", COMMIT("a"), undefined, "done", ["test"]);
+    expect(await agent.reviewCommit(task)).toBe(COMMIT("a"));
+    expect(agent.takeNotFinished("t1", COMMIT("a"))).toBe(false);
+  });
+
+  it("keine Checks: wartet nur die Schonfrist von 2 Minuten (auch ohne jede Meldung)", async () => {
+    const { agent, clock } = make({ mode: "done" });
+    await agent.notePush("t1", COMMIT("a"));
+    agent.noteCi("t1", COMMIT("a"), undefined, "none");
+    expect(await agent.reviewCommit(task)).toBeUndefined();
+    clock.ms = T0 + min(2);
+    expect(await agent.reviewCommit(task)).toBe(COMMIT("a"));
+    expect(agent.takeNotFinished("t1", COMMIT("a"))).toBe(false);
+    const other = make({ mode: "green" });
+    await other.agent.notePush("t1", COMMIT("a"));
+    expect(await other.agent.reviewCommit(task)).toBeUndefined();
+    other.clock.ms = T0 + min(2);
+    expect(await other.agent.reviewCommit(task)).toBe(COMMIT("a"));
+  });
+
+  it("älterer Zustand ohne pendingAt: sofort frei", async () => {
+    const { agent } = make({ mode: "done" });
+    await agent.notePush("t1", COMMIT("a"));
+    const file = (agent as unknown as { file: string }).file;
+    const state = JSON.parse(readFileSync(file, "utf8"));
+    delete state.tasks.t1.pendingAt;
+    writeFileSync(file, JSON.stringify(state));
+    const fresh = new ReviewAgent((agent as unknown as { deps: ConstructorParameters<typeof ReviewAgent>[0] }).deps);
+    agent.noteCi("t1", COMMIT("a"), undefined, "running");
+    expect(await fresh.reviewCommit(task)).toBe(COMMIT("a"));
+  });
+
+  it("noteForeignHead merkt pendingAt wie notePush", async () => {
+    const { agent } = make({ mode: "done" });
+    expect(await agent.noteForeignHead("t1", COMMIT("a"))).toBe(true);
+    agent.noteCi("t1", COMMIT("a"), undefined, "running");
+    expect(await agent.reviewCommit(task)).toBeUndefined();
+  });
+
+  describe("PR-Gruppe", () => {
+    const members = [
+      { repoId: "api", headSha: COMMIT("a") },
+      { repoId: "web", headSha: COMMIT("b") },
+    ];
+
+    it("alle Köpfe müssen fertig sein", async () => {
+      const { agent } = make({ mode: "done", members });
+      await agent.notePush("t1", COMMIT("a"));
+      agent.noteCi("t1", COMMIT("a"), "api", "done");
+      agent.noteCi("t1", COMMIT("b"), "web", "running");
+      expect(await agent.reviewCommit(task)).toBeUndefined();
+      agent.noteCi("t1", COMMIT("b"), "web", "done");
+      expect(await agent.reviewCommit(task)).toBe(COMMIT("a"));
+    });
+
+    it("ein Mitglied ohne Checks wartet nach der Schonfrist nicht", async () => {
+      const { agent, clock } = make({ mode: "done", members });
+      await agent.notePush("t1", COMMIT("a"));
+      agent.noteCi("t1", COMMIT("a"), "api", "done");
+      agent.noteCi("t1", COMMIT("b"), "web", "none");
+      expect(await agent.reviewCommit(task)).toBeUndefined();
+      clock.ms = T0 + min(2);
+      expect(await agent.reviewCommit(task)).toBe(COMMIT("a"));
+    });
+
+    it("green: ein rotes Mitglied sperrt, die Obergrenze gilt für die ganze Gruppe", async () => {
+      const { agent, clock } = make({ mode: "green", members, minutes: 10 });
+      await agent.notePush("t1", COMMIT("a"));
+      agent.noteCi("t1", COMMIT("a"), "api", "done");
+      agent.noteCi("t1", COMMIT("b"), "web", "done", ["lint"]);
+      expect(await agent.reviewCommit(task)).toBeUndefined();
+      clock.ms = T0 + min(10);
+      expect(await agent.reviewCommit(task)).toBe(COMMIT("a"));
+      expect(agent.takeNotFinished("t1", COMMIT("a"))).toBe(true);
+    });
+  });
+});

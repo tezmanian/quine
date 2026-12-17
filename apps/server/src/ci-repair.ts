@@ -48,6 +48,7 @@ const FOREIGN_SETTING = REGISTRY.find((e): e is BoolSettingDef => e.key === "ci.
 const PACKAGE_DIRS_SETTING = REGISTRY.find((e): e is StringSettingDef => e.key === "ci.packageDirs" && e.type === "string");
 const REVIEW_FIRST_SETTING = REGISTRY.find((e): e is BoolSettingDef => e.key === "fix.reviewFirst" && e.type === "bool");
 const FIX_SETTING = REGISTRY.find((e): e is IntSettingDef => e.key === "ci.maxFixAttempts" && e.type === "int");
+const MAX_RUNS_SETTING = REGISTRY.find((e): e is IntSettingDef => e.key === "fix.maxRuns" && e.type === "int");
 const WAIT_SETTING = REGISTRY.find((e): e is IntSettingDef => e.key === "ci.noChecksWaitMinutes" && e.type === "int");
 
 /** Höchstzahl gemerkter erstatteter Köpfe je Aufgabe */
@@ -200,7 +201,7 @@ export class CiRepair {
   private readonly noChecksSince = new Map<string, number>();
   private readonly file: string;
   private readonly warnedStale = new Set<string>();
-  private review: Pick<ReviewAgent, "noteForeignHead" | "lastReviewed" | "markReviewedUnchanged" | "prFiles" | "savePrFiles" | "openFindings" | "markAddressed" | "unaddressedNote"> | undefined;
+  private review: Pick<ReviewAgent, "noteForeignHead" | "lastReviewed" | "markReviewedUnchanged" | "prFiles" | "savePrFiles" | "openFindings" | "markAddressed" | "unaddressedNote"> & Partial<Pick<ReviewAgent, "noteCi">> | undefined;
 
   constructor(private readonly deps: CiRepairDeps) {
     this.file = join(deps.dataDir, "ci.json");
@@ -233,6 +234,10 @@ export class CiRepair {
 
     const { headSha, runs } = await scm.getChecks(project.repoUrl, pr.number);
     const taskState = (await this.load()).tasks[task.id];
+
+    // CI-Stand des Kopfes an den Review-Agenten melden (`review.waitForCi`); nur im Speicher, ändert nichts am Ablauf unten.
+    const seen = latestRuns(runs);
+    this.review?.noteCi?.(task.id, headSha, repoId, seen.length === 0 ? "none" : seen.some((r) => r.status !== "completed") ? "running" : "done", seen.filter((r) => r.status === "completed" && isFailure(r)).map((r) => r.name));
 
     // Ein Reparatur-Job war beschlossen, die Umstellung nach `queued` ist aber nicht angekommen (Absturz dazwischen): nachholen.
     const hk = headKey(headSha, repoId);
@@ -352,7 +357,7 @@ export class CiRepair {
   }
 
   /** `ReviewAgent` entsteht nach diesem Dienst und wird nachgereicht (kein Zyklus). */
-  setReview(review: Pick<ReviewAgent, "noteForeignHead" | "lastReviewed" | "markReviewedUnchanged" | "prFiles" | "savePrFiles" | "openFindings" | "markAddressed" | "unaddressedNote"> | undefined): void {
+  setReview(review: Pick<ReviewAgent, "noteForeignHead" | "lastReviewed" | "markReviewedUnchanged" | "prFiles" | "savePrFiles" | "openFindings" | "markAddressed" | "unaddressedNote"> & Partial<Pick<ReviewAgent, "noteCi">> | undefined): void {
     this.review = review;
   }
 
@@ -593,6 +598,24 @@ export class CiRepair {
   async taskState(taskId: Id): Promise<TaskState | undefined> {
     const t = (await this.load()).tasks[taskId];
     return t === undefined ? undefined : structuredClone(t);
+  }
+
+  /**
+   * Wird für den roten Kopf noch eine Reparatur erwartet (`review.waitForCi` = `green` wartet darauf)? `false`, wenn keine mehr kommt:
+   * Aufgabe nicht in der Prüfung, `ci.maxFixAttempts` = 0, Versuche oder `fix.maxRuns` ausgeschöpft, Kopf kommentiert oder
+   * schon grün (`cleared`), fremde/wackelnde Tests (`rerun-foreign`) oder Reparaturlauf ohne Änderung.
+   */
+  async repairExpected(task: Pick<Task, "id" | "projectId" | "status">, headSha: string, repoId?: string): Promise<boolean> {
+    if (task.status !== "in-review") return false;
+    const max = FIX_SETTING ? this.deps.settings.resolve(FIX_SETTING, task.projectId).value : 2;
+    if (max <= 0) return false;
+    const t = (await this.load()).tasks[task.id];
+    const commit = t?.handledCommits[headKey(headSha, repoId)];
+    if (commit?.state === "commented" || commit?.state === "cleared" || commit?.state === "rerun-foreign") return false;
+    if (commit?.state === "repaired" && commit.noChange === true) return false;
+    if ((t?.fixAttempts ?? 0) >= max) return false;
+    const maxRuns = MAX_RUNS_SETTING ? this.deps.settings.resolve(MAX_RUNS_SETTING, task.projectId).value : 6;
+    return (t?.fixRuns ?? 0) < maxRuns;
   }
 
   /** Ändert den Zustand einer Aufgabe atomar über die Schreibkette (nur der Server schreibt `ci.json`). */
