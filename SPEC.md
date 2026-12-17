@@ -323,6 +323,15 @@ Der Branch einer Aufgabe heißt `quine/<Slug>`; den Slug bildet eine LiquidJS-Vo
 - **Eindeutigkeit:** Ist der Name schon einer anderen Aufgabe zugeordnet, hängt Quine die letzten 8 Zeichen der Task-ID an (bei UUIDv7 der eindeutige Teil) und prüft erneut; ist auch das belegt, folgt ein längeres Suffix (12 Zeichen, dann die ganze ID), danach der Rückfall auf `quine/<task-id>` mit Hinweis im Log.
 - **Festlegung:** Der Name wird beim ersten Build gebildet und im Server gespeichert (`<QUINE_DATA_DIR>/branch-names.json`); spätere Titel- oder Vorlagenänderungen benennen nichts um. Aufgaben mit PR ohne gespeicherten Namen behalten `quine/<task-id>`. Der Server nennt ihn dem Worker im claim (`branch`) und prüft `result.push.branch` dagegen.
 
+## Wächter-Tests vor dem Push (`pnpm test:guards`)
+
+Viele rote CI-Läufe kamen von Vollständigkeits- und Spiegel-Tests (neue Route nicht in `ui-actions`, neues Feld im Export, Anzahl der Test-Plugins, fehlende Texte), die nach einem Konfliktlauf oder bei Teilläufen nicht mehr passten. Deshalb gibt es `pnpm test:guards`: ein schneller Satz, der genau diese Tests startet. Die Liste steht in `scripts/guards.txt` (ein Pfad je Zeile, alphabetisch, `#`-Kommentare erlaubt).
+
+- **Ablauf:** Bau-, Fix-, Feedback-, Review-Agent-Fix- und Prüf-Nachbesserungsläufe führen `pnpm test:guards` vor dem Commit im Vordergrund aus (nicht im Hintergrund, nicht vorzeitig abbrechen); rot ⇒ beheben und wiederholen. Das Ergebnis (grün/rot, Dauer) steht in der Schlussmeldung. Konfliktläufe führen ihn vor dem Abschluss aus und prüfen nach der Auflösung zusätzlich `pnpm --filter <paket> typecheck` der betroffenen Pakete.
+- **Bedingungen:** Der Auftrag steht nur im Prompt, wenn die Vorbereitung der Sandbox gelungen und `checks.mode` nicht `off` ist; er verlangt das Skript nur, wenn das Wurzel-`package.json` des Repos es kennt (andere Projekte bleiben unberührt). Plan-, Review- und Antwort-Prompts enthalten ihn nie.
+- **Pflege:** Ein neuer Vollständigkeits- oder Spiegel-Test gehört in `scripts/guards.txt`. Der Test `apps/worker/test/guards-list.test.ts` findet gelöschte oder falsch sortierte Einträge, fehlende Einträge nicht.
+- **Laufzeit:** Ziel unter 2 Minuten.
+
 ## Gescheiterte Builds: Patch statt verlorener Arbeit
 
 Scheitert ein Build, nachdem die Sandbox angelegt wurde (Agent, Zeitlimit, Commit, Push, Pull Request, Beenden des Workers), geht seine Arbeit nicht mit der Sandbox verloren: Der Worker sichert die Änderungen im Klon als Patch (ohne `.quine/`, höchstens `QUINE_PATCH_MAX_BYTES`, 20 MiB; ein Patch mit bekannten Secret-Werten oder, bei `secrets.patterns` = `block`, Secret-Mustern wird verworfen) und lädt ihn beim Server hoch. Der Server hebt ihn pro Lauf auf, bis ihn jemand in der Web-UI löscht; dort gibt es beim gescheiterten Lauf den Download, das Löschen und eine kurze Anleitung (`git am` / `git apply`). Bricht der Mensch die Aufgabe ab, entsteht kein Patch. Ein neuer Versuch desselben Laufs überschreibt den Patch. Verbindlich: [Entscheidung 0019](docs/decisions/0019-einstellungen-und-sicherung-von-laeufen.md), Baustein A.

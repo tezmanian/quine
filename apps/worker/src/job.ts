@@ -428,7 +428,7 @@ export class JobRun {
           // Sauberer Merge: Der Agent läuft nicht. Eine erzwungene Prüfung läuft trotzdem, aber ohne Nachbesserung durch den Agent.
           done = { type: "done", ok: true, summary: `${merge.base} ohne Konflikt in den Branch gemergt.` };
           this.sender.push({ type: "message", text: `Konflikte: Merge von ${merge.base} ohne Konflikt, der Agent läuft nicht` });
-          if (enforce && this.cancelReason === undefined && !this.limit) done = await this.enforceChecks(ws, agentWs, done, { ...checks, maxRounds: 0 });
+          if (enforce && this.cancelReason === undefined && !this.limit) done = await this.enforceChecks(ws, agentWs, done, { ...checks, maxRounds: 0 }, setup);
         } else if (enforce && typeof setup === "object" && this.cancelReason === undefined && !this.limit) {
           // Ohne Abhängigkeiten ist die erzwungene Prüfung nicht aussagekräftig: Der Agent läuft nicht, es gibt keinen Push.
           this.checksFailure = `Vorbereitung fehlgeschlagen (${setup.failed}), kein Push (checks.mode = enforce)`;
@@ -449,7 +449,7 @@ export class JobRun {
           done = await this.runAgent(prompt, agentWs);
           // Der Abgleich läuft VOR der erzwungenen Prüfung: Ändert der zweite Durchgang Dateien, sieht die Prüfung den Endstand
           if (planItems.length > 0 && done?.ok === true && this.cancelReason === undefined && !this.limit) done = await this.runPlanCheck(ws, agentWs, done, planItems);
-          if (enforce && done?.ok === true && this.cancelReason === undefined && !this.limit) done = await this.enforceChecks(ws, agentWs, done, checks);
+          if (enforce && done?.ok === true && this.cancelReason === undefined && !this.limit) done = await this.enforceChecks(ws, agentWs, done, checks, setup);
         }
         // Qualitäts-Scorecard (Standard aus): nach Bau und erzwungener Prüfung, vor dem Push; ändert das Ergebnis nie
         if (phase === "build" && done?.ok === true && this.checksFailure === undefined && this.cancelReason === undefined && !this.limit) await this.runQuality(ws);
@@ -880,7 +880,7 @@ export class JobRun {
    * Zeitgrenze: `checksFailure` wird gesetzt; `finish` meldet den Fehlschlag und sichert den Patch, es gibt keinen Push.
    * Gibt das `done` des letzten Agent-Laufs zurück.
    */
-  private async enforceChecks(ws: Workspace, agentWs: Workspace, first: DoneEvent, checks: ChecksSettings): Promise<DoneEvent | undefined> {
+  private async enforceChecks(ws: Workspace, agentWs: Workspace, first: DoneEvent, checks: ChecksSettings, setup: SetupState = "none"): Promise<DoneEvent | undefined> {
     const { task, plans } = this.result.claim;
     let done: DoneEvent | undefined = first;
     let hinted = false;
@@ -949,7 +949,7 @@ export class JobRun {
       }
       say(`Nachbesserung ${round + 1} von ${checks.maxRounds}`);
       const before = await this.fingerprint(agentWs);
-      done = await this.runAgent(checksFixPrompt(task, plans, result.tail, round + 1, checks.maxRounds, undefined, this.roleParts), agentWs);
+      done = await this.runAgent(checksFixPrompt(task, plans, result.tail, round + 1, checks.maxRounds, undefined, this.roleParts, setup), agentWs);
       if (this.cancelReason !== undefined || this.limit || done?.ok !== true) return done;
       if (before !== undefined && before === (await this.fingerprint(agentWs))) {
         flakeRerun = true;
