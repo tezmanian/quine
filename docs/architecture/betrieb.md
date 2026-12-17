@@ -1,0 +1,10 @@
+# Betrieb
+
+Docker Compose (`deploy/`, Entscheidung 0017, Punkt 1; Anleitung `docs/betrieb.md`). Ein Image (`deploy/Dockerfile`, Node 24, mehrstufig, Laufzeit ohne Dev-Abhängigkeiten, Benutzer `node` UID 1000) für drei Dienste, gewählt per `command`:
+
+- **server** (`QUINE_HOST=0.0.0.0`, `QUINE_DATA_DIR=/data`): einziger Dienst mit dem Volume `quine-data` (SQLite-Datenbank). `QUINE_WORKER_TOKEN` und `QUINE_UI_TOKEN` sind Pflicht (Compose bricht sonst ab). Veröffentlicht nur den Port 3001 (`QUINE_SERVER_PORT`) für den WebSocket `/events`, den der Browser über `QUINE_SERVER_PUBLIC_URL` erreicht; die API ist über das Compose-Netz erreichbar.
+- **web** (Port 3000, `QUINE_SERVER_URL=http://server:3001`): kein Datenvolume; Passwort `QUINE_WEB_PASSWORD` ist Pflicht (die Web-UI startet sonst nicht auf `0.0.0.0`), gilt aber nur ohne auth-Plugin. `QUINE_WEB_PUBLIC_URL` (Adresse, wie der Browser sie erreicht) bestimmt auch die Rückrufadresse der Anmeldung.
+- **worker**: eigenes Volume `quine-worker-data` (`QUINE_DATA_DIR=/worker-data`, ohne Datenbank), `worker-plugins.json` als Bind-Mount, `/var/run/docker.sock` (praktisch root auf dem Host) mit `group_add: DOCKER_GID`. Das Arbeitsverzeichnis (`QUINE_WORK_DIR`, Standard `/srv/quine/work`) ist **unter demselben Pfad** wie auf dem Host eingehängt, weil die Sandbox den Klon mit `docker run -v <hostPath>:…` einhängt. Der Worker prüft das beim Start (siehe apps/worker, Start).
+- **cloudflared** (optionales Profil `tunnel`, Image mit festem Tag, `tunnel --no-autoupdate run`, `TUNNEL_TOKEN` aus `CLOUDFLARE_TUNNEL_TOKEN`): nur für den MCP-Zugang; der Tunnel erreicht im Compose-Netz den Server-Port `QUINE_MCP_PORT` (`http://server:<port>`), der nicht veröffentlicht wird und nur `/mcp` bedient. Der Worker-Egress bleibt unverändert; `/mcp` steht nicht auf der Allowlist.
+- Secrets nur in `deploy/.env` (nicht im Repo, Vorlage `.env.example` ohne Werte). Mit Reverse-Proxy (ein Host, `/events` an den Server) entfällt der veröffentlichte Port des Servers.
+- CI: Job `deploy` prüft `docker compose config` und baut das Image; ein echter Start wird von Hand in `deploy/VERIFIED.md` belegt.

@@ -40,6 +40,9 @@ describe("Parser", () => {
   it("Doku-Heuristik: Pakete aus apps/ und packages/, SPEC/ARCHITECTURE", () => {
     expect(docsFacts(["apps/web/a.ts", "packages/core/b.ts", "README.md"])).toEqual({ packages: ["apps/web", "packages/core"], docsTouched: false, surface: [] });
     expect(docsFacts(["apps/web/a.ts", "SPEC.md"]).docsTouched).toBe(true);
+    expect(docsFacts(["apps/web/a.ts", "docs/spec/chat.md"]).docsTouched).toBe(true);
+    expect(docsFacts(["apps/web/a.ts", "docs/architecture/apps-web.md"]).docsTouched).toBe(true);
+    expect(docsFacts(["apps/web/a.ts", "docs/decisions/0001-x.md", "docs/spec/sub/x.md"]).docsTouched).toBe(false);
   });
 
   it("Doku-Heuristik: Tests, Fixtures und Konfiguration zählen nicht als Paket; öffentliche Oberfläche wird gemeldet", () => {
