@@ -111,7 +111,7 @@ describe("Ereignisse aus dem Stream", () => {
   });
 
   it("jeder Stream liefert genau ein done, und es ist das letzte Ereignis", () => {
-    for (const name of ["real-not-logged-in", "real-invalid-token", "success-write-file", "permission-denied", "limit-usage-reached", "limit-hit-text", "rate-limit-event", "error-max-turns", "error-during-execution", "tool-error-and-edit", "odd-lines"]) {
+    for (const name of ["real-not-logged-in", "real-invalid-token", "success-write-file", "permission-denied", "limit-usage-reached", "limit-hit-text", "rate-limit-event", "error-max-turns", "error-during-execution", "tool-error-and-edit", "odd-lines", "subagent-result"]) {
       const { events } = translate(name);
       expect([name, doneOf(events).length]).toEqual([name, 1]);
       expect([name, events.at(-1)?.type]).toEqual([name, "done"]);
@@ -296,7 +296,7 @@ describe("Kosten und Modelle (usage.costUsd, usage.models)", () => {
         modelUsage: { a: { inputTokens: -5, outputTokens: "7", cacheReadInputTokens: null, cacheCreationInputTokens: 3, costUSD: Number.NaN }, b: "x" },
       }),
     );
-    expect(events).toEqual([{ type: "usage", models: [{ model: "a", cacheWrite: 3 }] }]);
+    expect(events).toEqual([{ type: "usage", tokens: 3, models: [{ model: "a", cacheWrite: 3 }] }]);
     expect(usageOf(resultOf({ total_cost_usd: "0.3" }))).toEqual([]);
   });
 
@@ -308,5 +308,45 @@ describe("Kosten und Modelle (usage.costUsd, usage.models)", () => {
     expect(models).toHaveLength(20);
     expect(models.some((m) => m.model.length > 100)).toBe(false);
     expect(models[0]?.model).toBe("model-0");
+  });
+});
+
+describe("Subagents: Tokens und Kosten (Entscheidung 0049, Baustein C; Fixture nachgebaut)", () => {
+  const result = (extra: Record<string, unknown>): AgentEvent[] =>
+    new StreamTranslator({ workspace: WORKSPACE, redact: (s: string) => s }).feed(JSON.stringify({ type: "result", is_error: false, result: "ok", ...extra }));
+
+  it("nachgebauter Strom: usage trägt alle Modelle, Tokens aus modelUsage inkl. Cache, Kosten aus total_cost_usd", () => {
+    const { events } = translate("subagent-result");
+    const usage = events.filter((e) => e.type === "usage");
+    expect(usage).toEqual([
+      {
+        type: "usage",
+        tokens: 520,
+        costUsd: 0.0123,
+        models: [
+          { model: "claude-opus-5-5", input: 100, output: 20, cacheRead: 0, cacheWrite: 0, costUsd: 0.01 },
+          { model: "claude-haiku-5-5", input: 300, output: 40, cacheRead: 50, cacheWrite: 10, costUsd: 0.0023 },
+        ],
+      },
+    ]);
+    expect(events.filter((e) => e.type === "message" && e.text.startsWith("Subagents:"))).toHaveLength(1);
+    expect(events.filter((e) => e.type === "done")).toHaveLength(1);
+  });
+
+  it("Subagent-Modelle gehen nicht verloren, wenn usage kleiner ist; kein Doppelzählen", () => {
+    const only = result({ usage: { input_tokens: 100, output_tokens: 20 }, modelUsage: { a: { inputTokens: 100, outputTokens: 20 }, b: { inputTokens: 300 } } });
+    expect(only[0]).toMatchObject({ type: "usage", tokens: 420 });
+    // Hauptlauf steht in beiden Feldern: gleiche Summe, nicht addiert
+    const same = result({ usage: { input_tokens: 100, output_tokens: 20 }, modelUsage: { a: { inputTokens: 100, outputTokens: 20 } } });
+    expect(same[0]).toMatchObject({ type: "usage", tokens: 120 });
+    // usage größer als modelUsage bleibt maßgeblich
+    const bigger = result({ usage: { input_tokens: 500 }, modelUsage: { a: { inputTokens: 100 } } });
+    expect(bigger[0]).toMatchObject({ type: "usage", tokens: 500 });
+  });
+
+  it("ohne Subagent-Aufruf kein Hinweis; tolerant bei negativen oder fehlenden Werten", () => {
+    const events = result({ usage: {}, modelUsage: { a: { inputTokens: -5, outputTokens: "x" } } });
+    expect(events.some((e) => e.type === "message")).toBe(false);
+    expect(events[0]).toEqual({ type: "usage", models: [{ model: "a" }] });
   });
 });

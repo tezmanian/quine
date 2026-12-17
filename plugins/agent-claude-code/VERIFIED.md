@@ -68,6 +68,12 @@ Aufbau: temporäres Repo mit `.claude/agents/pr-agent.md`, `CLAUDE_CONFIG_DIR` a
 - **Nicht geprüft** (braucht einen echten Lauf mit Token): ob `Agent(<name>)`/`Task(<name>)` den **Aufruf** ablehnt; Umgebungsvariablen `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH`, `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`, Hintergrund-Wartezeit (Bausteine B/E). Nicht geklärt, ob die CLI Definitionen aus anderen Quellen lädt (`~/.claude/agents` im Konfigurationsverzeichnis ist leer, Elternordner des Klons); in der Messung kamen nur die eingebauten Namen vor.
 - Die Funktion bleibt aus (`capabilities.subagents = false`).
 
+## Subagents: Tokens und Kosten (Entscheidung 0049, Baustein C), Stand 2026-12-17
+
+- **Übersetzung:** `usage.tokens` = größere Summe aus `result.usage` und `result.modelUsage` (Eingabe, Ausgabe, Cache; nie addiert), `usage.models` alle Modelle aus `modelUsage`, `costUsd` aus `total_cost_usd`. Test mit dem **nachgebauten** Strom `test/fixtures/subagent-result.jsonl`; er belegt nur die Übersetzung, **nicht** das Verhalten der CLI.
+- **Nicht belegt** (braucht einen echten Lauf mit Token und einem Subagent-Aufruf): ob `total_cost_usd`/`modelUsage` der CLI 2.1.330 die Subagents einschließen, ob `parent_tool_use_id` im Strom steht und ob das Werkzeug `Agent` oder `Task` heißt. Offen, siehe `inbox/2026-12-16-subagents-c-offen.md`.
+- Die Funktion bleibt aus (`capabilities.subagents = false`).
+
 ## Nicht belegt (nur nach Dokumentation oder Annahme)
 
 - Ein **authentifizierter** Lauf: Form von `assistant` mit `tool_use`, `user` mit `tool_result`, `result` bei Erfolg. Die Fixtures dafür (`success-write-file`, `permission-denied`, `tool-error-and-edit`, …) sind **nachgebaut** (`test/fixtures/README.md`).
