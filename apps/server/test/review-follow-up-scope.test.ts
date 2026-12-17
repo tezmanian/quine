@@ -199,3 +199,42 @@ describe("Review-Folgerunden: Herabstufung beim Abschluss", () => {
     expect(await h.claim({ kinds: ["build"] })).toBeUndefined();
   });
 });
+
+describe("Review-Folgerunden: Vorrunde und maßgeblicher Commit", () => {
+  it("enforceFollowUpScope: Befund der Vorrunde (Datei + Begründung bzw. Datei + Zeile) bleibt wichtig, anderer in unverändertem Code wird klein", () => {
+    const prev = [important({ file: "src/t.ts", line: 9, reason: "Test fehlt" })];
+    const out = enforceFollowUpScope([important({ file: "src/t.ts", line: 40, reason: "  test FEHLT " }), important({ file: "src/t.ts", line: 9, reason: "anders formuliert" }), important({ file: "src/t.ts", line: 70, reason: "neu" })], { "src/x.ts": [[1, 2]] }, undefined, prev);
+    expect(out.findings.map((f) => f.severity)).toEqual(["important", "important", "minor"]);
+    expect(out.downgraded).toBe(1);
+  });
+
+  it("complete: unbehobener Befund der Vorrunde in nicht geänderter Datei bleibt wichtig", async () => {
+    const h = await setup();
+    const { t } = await start(h, "advise", "fix");
+    await finish(h, (await claimReview(h))!, { findings: [important({ file: "test/a.test.ts", line: 7, reason: "Test fehlt" })] });
+    await nextCommit(h, t.id, COMMIT("b"));
+    await finish(h, (await claimReview(h))!, { findings: [important({ file: "test/a.test.ts", line: 30, reason: "Test fehlt" })], changedLines: { "src/new.ts": [[1, 2]] } });
+    expect(comments(h).at(-1)).toContain("davon 1 wichtig");
+    expect(comments(h).at(-1)).not.toContain("herabgestuft");
+  });
+
+  it("gescheiterter Review-Job: sinceSha ist der Commit des jüngsten Ergebnisses, nicht der zuletzt vergebene", async () => {
+    const h = await setup();
+    const { t } = await start(h, "advise", "fix");
+    await finish(h, (await claimReview(h))!, { findings: [important()] });
+    await nextCommit(h, t.id, COMMIT("b"));
+    expect(await claimReview(h)).toBeDefined(); // Job für b wird vergeben, aber nie abgeschlossen
+    await nextCommit(h, t.id, COMMIT("c"));
+    const third = (await claimReview(h))!;
+    expect(third.review?.headSha).toBe(COMMIT("c"));
+    expect(third.review?.followUp).toMatchObject({ round: "follow-up", sinceSha: COMMIT("a") });
+  });
+
+  it("ungültiges jüngstes Ergebnis (notice ohne Befunde): erste Runde", async () => {
+    const h = await setup();
+    const { t } = await start(h, "advise", "fix");
+    await finish(h, (await claimReview(h))!, { findings: [], notice: "Ausgabe ungültig" });
+    await nextCommit(h, t.id, COMMIT("b"));
+    expect((await claimReview(h))!.review?.followUp).toEqual({ round: "first" });
+  });
+});

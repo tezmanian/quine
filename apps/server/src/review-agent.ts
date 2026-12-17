@@ -260,12 +260,15 @@ export const DOWNGRADE_NOTE = "Herabgestuft: Folgerunde, Zeile vom Fix nicht ge�
  * Folgerunde (`review.followUpScope = fix`): Ein wichtiger Befund ohne Kennzeichnung (`exception`), dessen Datei der Fix nicht geändert hat
  * oder dessen Zeile (mit `LINE_TOLERANCE` Zeilen Spielraum) in keinem geänderten Bereich liegt, wird „gering“ (ohne `scope`, mit Vermerk).
  * Ohne Zeile zählt die Datei: geändert = bleibt wichtig. Ohne Datei oder bei einem anderen Repo einer PR-Gruppe (keine Angabe dazu) bleibt
- * der Befund. Reine Funktion.
+ * der Befund. Befunde, die einem wichtigen Befund der Vorrunde (`previous`) entsprechen, bleiben wichtig. Reine Funktion.
  */
-export function enforceFollowUpScope(findings: readonly Finding[], changedLines: ChangedLines, group?: { known: ReadonlySet<string>; first: string }): { findings: Finding[]; downgraded: number } {
+export function enforceFollowUpScope(findings: readonly Finding[], changedLines: ChangedLines, group?: { known: ReadonlySet<string>; first: string }, previous: readonly Pick<Finding, "file" | "line" | "reason">[] = []): { findings: Finding[]; downgraded: number } {
   let downgraded = 0;
+  const previousKeys = new Set(previous.map(findingKey));
   const out = findings.map((f) => {
     if (f.severity !== "important" || f.exception !== undefined || f.file === "") return f;
+    // Ein unbehobener Befund der Vorrunde (gleiche Datei und Begründung, oder gleiche Datei und Zeile) bleibt wichtig
+    if (previousKeys.has(findingKey(f)) || (f.line !== undefined && previous.some((p) => p.file === f.file && p.line === f.line))) return f;
     let file = f.file;
     if (group !== undefined) {
       const split = splitRepoFile(f.file, group.known, group.first);
@@ -388,10 +391,11 @@ export class ReviewAgent {
   async followUpFor(taskId: Id, projectId: Id, headSha: string, group = false): Promise<FollowUpClaim | undefined> {
     if (this.followUpScope(projectId) !== "fix") return undefined;
     if (group) return { round: "first" };
-    const sinceSha = await this.lastReviewed(taskId);
-    if (sinceSha === undefined || sinceSha === headSha) return { round: "first" };
+    // Maßgeblich ist der Commit des jüngsten Ergebnisses, nicht der zuletzt vergebene (ein gescheiterter Job oder ein ungültiges Ergebnis hat nichts geprüft)
     const latest = await this.latestFor(taskId);
-    if (latest === undefined) return { round: "first" };
+    if (latest === undefined || (latest.notice !== undefined && latest.findings.length === 0)) return { round: "first" };
+    const sinceSha = latest.commit;
+    if (sinceSha === headSha) return { round: "first" };
     const findings = latest.findings
       .filter((f) => f.severity === "important")
       .slice(0, MAX_FOLLOW_UP_FINDINGS)
@@ -629,8 +633,9 @@ export class ReviewAgent {
       this.deps.log.warn("Worker und Server haben verschiedene Prüflisten (unbekannte Punkte werden nur angezeigt)", { taskId, unbekannt: unknownKeys.join(", ").slice(0, 200), ...(v?.server ? { server: v.server.slice(0, 12) } : {}), ...(v && v.workers.length > 0 ? { worker: v.workers.map((w) => w.slice(0, 12)).join(", ") } : {}) });
     }
     const taskForScope = await this.deps.uow.read.tasks.get(taskId);
+    const previousResult = await this.latestFor(taskId);
     // Folgerunde: Herabstufung nur mit der Angabe des Workers zu den geänderten Zeilen (ohne sie, z. B. älterer Worker, bleibt alles wie gemeldet)
-    if (taskForScope && result.changedLines !== undefined && (result.findings ?? []).length > 0 && this.followUpScope(taskForScope.projectId) === "fix" && (await this.latestFor(taskId)) !== undefined) {
+    if (taskForScope && result.changedLines !== undefined && (result.findings ?? []).length > 0 && this.followUpScope(taskForScope.projectId) === "fix" && previousResult !== undefined) {
       const project0 = await this.deps.uow.read.projects.get(taskForScope.projectId);
       let group: { known: ReadonlySet<string>; first: string } | undefined;
       if (project0) {
@@ -638,7 +643,7 @@ export class ReviewAgent {
         const known = new Set(prs.flatMap((p) => (p.repoId === undefined ? [] : [p.repoId])));
         if (known.size > 0) group = { known, first: (prs.find((p) => p.main === true) ?? prs[0])?.repoId ?? "" };
       }
-      const enforced = enforceFollowUpScope(result.findings ?? [], result.changedLines, group);
+      const enforced = enforceFollowUpScope(result.findings ?? [], result.changedLines, group, previousResult?.findings.filter((f) => f.severity === "important") ?? []);
       downgraded = enforced.downgraded;
       result = { ...result, findings: enforced.findings };
     }
