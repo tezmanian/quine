@@ -100,6 +100,13 @@ describe("osv (nach der Dokumentation nachgebaut, nicht lokal erzeugt)", () => {
     expect(ok("osv", out).findings[0]).toMatchObject({ severity: "moderate", note: expect.stringContaining("unbekannt") });
   });
 
+  it("leerer oder nicht numerischer max_severity bleibt moderate mit Vermerk (nicht low)", () => {
+    for (const max of ["", "  ", "n/a"]) {
+      const out = JSON.stringify({ results: [{ packages: [{ package: { name: "x", version: "1" }, vulnerabilities: [{ id: "OSV-1" }], groups: [{ ids: ["OSV-1"], max_severity: max }] }] }] });
+      expect(ok("osv", out).findings[0], JSON.stringify(max)).toMatchObject({ severity: "moderate", note: expect.stringContaining("unbekannt") });
+    }
+  });
+
   it("leere Ergebnisse sind gültig; fehlendes results ist ein Fehler", () => {
     expect(ok("osv", '{"results":[]}').findings).toEqual([]);
     expect(ok("osv", '{"results":null}').findings).toEqual([]);

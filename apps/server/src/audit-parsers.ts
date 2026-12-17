@@ -320,8 +320,10 @@ function parseOsv(value: unknown): ParseResult {
         const ids = [v.id, ...(v.aliases ?? [])];
         const group = p.groups?.find((g) => g.ids?.some((id) => ids.includes(id)));
         let severity = severityOf(v.database_specific?.severity);
-        if (severity.note !== undefined && group?.max_severity !== undefined && group.max_severity !== null) {
-          const derived = severityFromScore(Number(group.max_severity));
+        const maxSeverity = group?.max_severity;
+        if (severity.note !== undefined && maxSeverity !== undefined && maxSeverity !== null && (typeof maxSeverity === "number" || maxSeverity.trim() !== "")) {
+          const score = Number(maxSeverity);
+          const derived = Number.isFinite(score) ? severityFromScore(score) : undefined;
           if (derived !== undefined) severity = { severity: derived };
         }
         let fixed: string | undefined;
