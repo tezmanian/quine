@@ -144,7 +144,7 @@ Classify a tool run as network/not-run only from stderr and exit code when stdou
 
 ### restore-baseline-is-pre-run-commit
 - Rollen: implementer, reviewer
-- Pfad: {apps/worker,plugins/agent-*}/**
+- Pfad: apps/worker/**, plugins/agent-*/**
 - Seit: 2026-12-17
 - Belege: E271, E272, E273, E275
 
