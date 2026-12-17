@@ -458,6 +458,16 @@ describe("Reviewer: Verhalten durchspielen, Schweregrad nach Wirkung, CI-Daten",
     expect(text.split("<<<END CI NONCE1>>>")).toHaveLength(2);
   });
 
+  it("notFinished (review.waitForCi): Der Prompt verlangt den Vermerk „CI not finished“; ohne das Feld bleibt er unverändert", () => {
+    const runs = [{ name: "test", status: "in_progress" }];
+    const plain = reviewPrompt(task, plan, { ...rv, ci: { runs } }, undefined, "NONCE1");
+    const flagged = reviewPrompt(task, plan, { ...rv, ci: { runs, notFinished: true } }, undefined, "NONCE1");
+    expect(plain).not.toContain("CI not finished");
+    expect(flagged).toContain('"CI not finished"');
+    expect(flagged).toContain("<<<CI NONCE1>>>");
+    expect(flagged.replace(/The review waited[^\n]*\n\n?/, "")).toBe(plain);
+  });
+
   it("Ohne CI-Daten steht der Hinweis „nicht verfügbar“", () => {
     const text = reviewPrompt(task, plan, rv, undefined, "NONCE1");
     expect(text).toContain("CI result: not available");
