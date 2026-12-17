@@ -1413,3 +1413,70 @@ export interface ChatOrigin {
   channel?: string;
   direct: boolean;
 }
+
+// ---- Automatisierungen (Entscheidung 0047, Baustein C) ----
+
+export type AutomationTriggerView = { kind: "schedule"; every: "daily" | "weekly" } | { kind: "after-merge" };
+export type AutomationFormatName = "composer-audit" | "npm-audit" | "osv";
+export type AutomationRunStatus = "ok" | "error" | "not-run";
+export type AutomationSeverity = "low" | "moderate" | "high" | "critical";
+
+/** Eine Automatisierung (`GET /api/projects/:id/automations`); der Befehl kommt geschwärzt vom Server */
+export interface AutomationView {
+  id: string;
+  projectId: string;
+  name: string;
+  type: string;
+  trigger: AutomationTriggerView;
+  command: string;
+  format: AutomationFormatName;
+  timeoutMinutes: number;
+  enabled: boolean;
+  createdAt: string;
+  enabledAt?: string;
+  createdBy: string;
+}
+
+/** Befund eines Audit-Laufs (Tabelle der Entscheidung 0047, Abschnitt 3); der Server liefert sie erst mit Baustein B, daher optional */
+export interface AutomationFindingView {
+  package: string;
+  version: string;
+  severity: AutomationSeverity;
+  advisoryId: string;
+  fixedVersion?: string;
+  path?: string;
+}
+
+export interface AutomationRunView {
+  id: string;
+  automationId: string;
+  trigger: "schedule" | "after-merge" | "manual";
+  status: AutomationRunStatus;
+  /** Grund bei `error` und `not-run` */
+  reason?: string;
+  exitCode: number | null;
+  durationMs: number;
+  /** Gekürzte, entschärfte Rohausgabe: fremder Text, nur als Text anzeigen */
+  output: string;
+  outputTruncated: boolean;
+  finishedAt: string;
+  /** Nur wenn der Server Befunde liefert (ab Baustein B); fehlt das Feld, gibt es keine Befund-Tabelle */
+  findings?: AutomationFindingView[];
+}
+
+export interface AutomationsView {
+  /** Projekteinstellung `automations.enabled` */
+  enabled: boolean;
+  automations: AutomationView[];
+}
+
+/** Eingabe zum Anlegen oder Ändern (Körper von POST/PATCH) */
+export interface AutomationInputBody {
+  name: string;
+  type: string;
+  trigger: AutomationTriggerView;
+  command: string;
+  format: AutomationFormatName;
+  timeoutMinutes?: number;
+  enabled?: boolean;
+}

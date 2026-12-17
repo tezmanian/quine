@@ -28,11 +28,12 @@ import { SettingsForm, type FormSection } from "@/components/settings-form";
 import { AgentsBoard, type CopyOption } from "@/components/agents-board";
 import { AgentForm } from "@/components/agent-form";
 import { AgentSecretsBoard } from "@/components/agent-secrets-board";
+import { AutomationsBoard } from "@/components/automations-board";
 import { McpServers } from "@/components/mcp-servers";
 import { parseChannels } from "@/lib/chat-channels";
 import { agentPluginNames, capabilitiesOf, disabledAgentPlugins, withoutLegacyAgentSettings } from "@/lib/agents";
 import { AGENT_ROLE_IDS, type AgentRoleId } from "@/lib/types";
-import { getAgentSecrets, getFlakyTests, getLearning, getProposals, getReviewStats, getProject, getAgentHistory, getProjectAgents, listMcpServers, listMcpTemplates, listProjects, listSecrets, getProjectSettings, getProjectMembers, getProjectMembersHistory, getProjectRepos, getProjectNotifications, getNotificationTemplates, listSecretNames, getSettings, listPlugins, listTasksPage } from "@/lib/api";
+import { getAgentSecrets, getAutomationRuns, getAutomations, getFlakyTests, getLearning, getProposals, getReviewStats, getProject, getAgentHistory, getProjectAgents, listMcpServers, listMcpTemplates, listProjects, listSecrets, getProjectSettings, getProjectMembers, getProjectMembersHistory, getProjectRepos, getProjectNotifications, getNotificationTemplates, listSecretNames, getSettings, listPlugins, listTasksPage } from "@/lib/api";
 import { isPaused } from "@/lib/pause";
 import { pageInfo } from "@/lib/archive";
 import { PAGE_SIZE, parseProjectTaskParams, projectApiParams, projectSortHref, projectTasksHref, type ProjectSortKey } from "@/lib/project-tasks";
@@ -50,6 +51,7 @@ const TABS = [
   { id: "overview", label: "projects.tabOverview" },
   { id: "settings", label: "projects.tabSettings" },
   { id: "agents", label: "agents.tab" },
+  { id: "automations", label: "automations.tab" },
   { id: "notifications", label: "notifications.tab" },
   { id: "members", label: "members.tab" },
   { id: "repos", label: "repos.tab" },
@@ -64,7 +66,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   const { t } = await getT();
   const { id } = await params;
   const query = await searchParams;
-  const tab = query.tab === "settings" ? "settings" : query.tab === "agents" ? "agents" : query.tab === "members" ? "members" : query.tab === "notifications" ? "notifications" : query.tab === "repos" ? "repos" : "overview";
+  const tab = query.tab === "settings" ? "settings" : query.tab === "agents" ? "agents" : query.tab === "automations" ? "automations" : query.tab === "members" ? "members" : query.tab === "notifications" ? "notifications" : query.tab === "repos" ? "repos" : "overview";
   const { me } = await currentUser();
   // Reiter „Mitglieder“ nur mit dem Recht in diesem Projekt (ein direkter Aufruf ohne Recht zeigt den Hinweis)
   const mayManageMembers = can(me, "manageMembers", id);
@@ -105,7 +107,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
         current={tab}
         items={TABS.filter((tab) => (tab.id !== "members" || mayManageMembers) && (tab.id !== "repos" || mayManageRepos)).map((tab) => ({ id: tab.id, label: t(tab.label), href: tab.id === "overview" ? `/projects/${id}` : `/projects/${id}?tab=${tab.id}` }))}
       />
-      {tab === "overview" ? <Overview projectId={id} project={project} query={query} /> : tab === "agents" ? <AgentsTab projectId={id} query={query} plugins={plugins} mayConfigureMcp={can(me, "configureMcp")} mayConfigureSecrets={can(me, "configureAgentSecrets")} /> : tab === "members" ? <MembersTab projectId={id} allowed={mayManageMembers} /> : tab === "repos" ? <ReposTab projectId={id} allowed={mayManageRepos} /> : tab === "notifications" ? <NotificationsTab projectId={id} canTemplates={can(me, "manageNotificationTemplates")} /> : <ProjectSettings projectId={id} />}
+      {tab === "overview" ? <Overview projectId={id} project={project} query={query} /> : tab === "agents" ? <AgentsTab projectId={id} query={query} plugins={plugins} mayConfigureMcp={can(me, "configureMcp")} mayConfigureSecrets={can(me, "configureAgentSecrets")} /> : tab === "automations" ? <AutomationsTab projectId={id} canConfigure={can(me, "configureAutomations", id)} /> : tab === "members" ? <MembersTab projectId={id} allowed={mayManageMembers} /> : tab === "repos" ? <ReposTab projectId={id} allowed={mayManageRepos} /> : tab === "notifications" ? <NotificationsTab projectId={id} canTemplates={can(me, "manageNotificationTemplates")} /> : <ProjectSettings projectId={id} />}
     </div>
     </ProjectScope>
   );
@@ -418,4 +420,21 @@ async function McpSection({ projectId, agents, admin }: { projectId: string; age
       </p>
     );
   }
+}
+
+/** Reiter „Automatisierungen“ (Entscheidung 0047, Baustein C): Liste und Läufe vom Server; ein Ladefehler zeigt einen Hinweis, ein Fehler bei den Läufen einer Automatisierung nur eine leere Lauf-Liste */
+async function AutomationsTab({ projectId, canConfigure }: { projectId: string; canConfigure: boolean }) {
+  const { t } = await getT();
+  let view;
+  try {
+    view = await getAutomations(projectId);
+  } catch {
+    return (
+      <p role="alert" className="text-sm text-red-700" data-testid="automations-error">
+        {t("automations.loadError")}
+      </p>
+    );
+  }
+  const entries = await Promise.all(view.automations.map(async (a) => [a.id, await getAutomationRuns(projectId, a.id).then((r) => r.runs).catch(() => [])] as const));
+  return <AutomationsBoard projectId={projectId} view={view} runs={Object.fromEntries(entries)} canConfigure={canConfigure} />;
 }
