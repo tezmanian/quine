@@ -886,6 +886,31 @@ function fixRepoNote(fix: { repoId?: string }): string[] {
   return fix.repoId === undefined ? [] : [`This fix concerns the pull request of the repository \`${oneLine(fix.repoId, 100)}\` (its folder in the working directory is named like the repository ID). Change files only in that repository; the other repositories of the task stay as they are.`];
 }
 
+/** Zeile der Zusammenfassung je Befund (Baustein „Befund erst per Test nachstellen“) */
+export const FINDING_REPRO_SUMMARY = "For each finding list: test name, red before the fix, green after the fix (or why no test was possible).";
+
+/** Festes Kennzeichen am Anfang der Commit-Nachricht jedes Fix-Commits nach einem Review; der Review der Folgerunde prüft nur solche Commits */
+export const FIX_COMMIT_MARK = "Review-Fix:";
+
+/**
+ * Baustein „Befund erst per Test nachstellen“ für Fix-Läufe mit Review-Befunden. `subject` nennt, worauf sich die Schritte beziehen.
+ * Die Test-Namen stehen auch in der Commit-Nachricht: Der Review der Folgerunde liest sie über `git log` und prüft die Tests.
+ */
+export function findingRepro(subject: string, mode: ChecksMode = "agent"): string[] {
+  const off = mode === "off";
+  return [
+    `Reproduce every important finding in ${subject} with a test first (mandatory order):`,
+    "1. Write down the scenario of the finding (input -> wrong result).",
+    off
+      ? "2. Write a test that checks exactly this scenario and would be RED before the fix. Project setting checks.mode=off: do NOT run it; note in the summary that the red run was not executed."
+      : "2. Write a test that checks exactly this scenario and is RED before the fix. Run it and note the red run briefly.",
+    off
+      ? "3. Fix the cause, so the test would turn green (not executed, CI checks). Also cover related cases from the same finding (other formats, hosts, limits)."
+      : "3. Fix the cause, the test turns green. Also cover related cases from the same finding (other formats, hosts, limits).",
+    `4. ${FINDING_REPRO_SUMMARY}${off ? " State that red/green were not run because checks.mode=off." : ""} Commit the fix and the tests yourself (do not leave them to the worker) and start the commit message of every such fix commit with the fixed marker \`${FIX_COMMIT_MARK}\`, followed by the same test names per finding, so the next review round can find and check it. If a test is not possible (e.g. a pure documentation finding), give the reason instead.`,
+  ];
+}
+
 /**
  * Prompt für die Reparatur der roten CI in einem schon geöffneten Pull Request (Entscheidung 0022). Der Auszug aus dem Log ist
  * fremder Text: Er steht zwischen Begrenzern mit einer Zufallsmarke (der Text kann sie nicht kennen und nicht fälschen), ist
@@ -930,6 +955,8 @@ export function fixPrompt(task: Pick<Task, "title" | "body">, plans: readonly Pl
           `<<<FINDINGS ${nonce}>>>`,
           neutralizeData(fix.reviewFindings).replaceAll(nonce, "[marker removed]"),
           `<<<END FINDINGS ${nonce}>>>`,
+          "",
+          ...findingRepro("the findings above", mode),
           "",
         ]),
     ...(resumed ? [RESUMED_NOTE, ""] : []),
@@ -1125,12 +1152,14 @@ export function reviewAgentFixPrompt(task: Pick<Task, "title" | "body">, plans: 
     neutralizeData(fix.text).replaceAll(nonce, "[marker removed]"),
     end,
     "",
+    ...findingRepro("the findings above", mode),
+    "",
     ...(resumed ? [RESUMED_NOTE, ""] : []),
     setupNote(setup, mode),
     e2eNote(e2e, mode, setup),
     guardsOrder(mode, setup),
     `${testsOrder(mode, "Run the affected tests and make sure they pass.")} ${commitOrder(mode)}`,
-    "At the end, answer with a short summary: What did you change per finding (or why not).",
+    `At the end, answer with a short summary: What did you change per finding (or why not). ${FINDING_REPRO_SUMMARY}`,
   ]
     .filter((line, i, all) => !(line === "" && all[i - 1] === ""))
     .join("\n"),
@@ -1400,6 +1429,16 @@ function reviewDeltaPrompt(
   );
 }
 
+/** Abschnitt „Follow-up round“ im Review-Prompt: prüft die Tests, die der Fix-Lauf je Befund nennt (siehe `findingRepro`) */
+export function followUpRoundSection(base: string): string[] {
+  return [
+    "Follow-up round: Fix runs after an earlier review name a test per finding (test name, red before, green after) in their commit messages.",
+    `Only commits whose message starts with \`${FIX_COMMIT_MARK}\` are fix commits (find them with \`git log origin/${base}..HEAD --grep='^${FIX_COMMIT_MARK}'\`). Check each named test of those commits: Does it exist in the diff? Does it really cover the earlier finding (not just green, but the scenario input -> wrong result)? Does it cover related cases (other formats, hosts, limits)? A missing or non-matching test is an "important" finding. A finding the fix reports as not testable needs a plausible reason, otherwise it is "important".`,
+    `A commit marked \`${FIX_COMMIT_MARK}\` that names no test and no reason is an "important" finding too. Commits without this marker (build sub-steps, conflict or CI repairs) are never a missing-evidence finding. If no commit carries the marker (first round), skip this section.`,
+    "",
+  ];
+}
+
 /**
  * Prompt des Review-Agenten (Entscheidung 0022, Baustein C): Der Agent prüft den Branch nur lesend gegen Plan, Entscheidungen,
  * AGENTS.md, Sicherheit und Tests und schreibt die Befunde nach `REVIEW_FILE`. Aufgabentext und Plan sind Daten: Der Aufgabentext
@@ -1453,6 +1492,7 @@ export function reviewPrompt(
     ciSection(review.ci, nonce),
     previewSection(review.preview, nonce),
     planCheckSection(review.planCheck, nonce),
+    ...followUpRoundSection(base),
     "Review against this yardstick:",
     "- Plan: Do the changes implement the plan and the task, without anything unnecessary?",
     `- Decisions: Does anything contradict the decisions in ${dir}/?`,
