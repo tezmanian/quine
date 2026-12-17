@@ -4,6 +4,10 @@
       "label": "Zeitlimit eines Agent-Laufs",
       "description": "Zählt ab dem Start des Agents und gilt ab dem nächsten Lauf. Danach bricht der Worker den Lauf ab und meldet ihn als gescheitert."
     },
+    "agents_gemini_enabled": {
+      "label": "Agent Gemini anbieten",
+      "description": "An: Die Gemini CLI (Plugin agent-gemini) erscheint in der Agentenauswahl, und Agenten dürfen mit dem Plugin gemini gespeichert werden. Die Anmeldung (Konto-Anmeldedaten oder API-Schlüssel) richtest du unter „Zugangsdaten“ bzw. in der .env des Workers ein, siehe docs/betrieb.md. Aus (Standard): Gemini wird nicht angeboten, und neue Speicherungen mit dem Plugin gemini lehnt der Server ab; bereits gespeicherte Agenten bleiben unverändert sichtbar."
+    },
     "snapshot_intervalMs": {
       "label": "Abstand der Zwischensicherung",
       "description": "Der Worker sichert den Stand eines laufenden Builds alle so viele Sekunden, aber nur bei Änderungen, auf dem Branch quine-wip/<Aufgabe>; der nächste Lauf der Aufgabe macht damit weiter. 0 schaltet die Sicherung aus. Je Projekt lässt sich ein eigener Wert setzen; Änderungen wirken ohne Neustart."

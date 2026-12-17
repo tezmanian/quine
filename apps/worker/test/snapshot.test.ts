@@ -452,6 +452,35 @@ describe("Snapshotter: Startstand aus dem Worker (Entscheidung 0026)", () => {
     expect(git(remote, "diff", "--name-only", startSha, wip as string).split("\n").filter(Boolean)).toEqual(["eins.txt", "offen.txt", "zwei.txt"]);
   });
 
+  it("Secrets als Getter: ein nach dem Anlegen dazugekommener Wert verhindert die Sicherung", async () => {
+    const remote = makeRemote();
+    const dir = clone(remote);
+    const startSha = head(dir);
+    const late = ["late", "value", "0123456789abcdef"].join("-");
+    const known: { name: string; values: string[] }[] = [];
+    const snapshotter = new Snapshotter({
+      dir,
+      remoteUrl: remote,
+      auth: {},
+      get secrets() {
+        return known;
+      },
+      taskId: TASK,
+      maxBytes: MAX,
+      author: AUTHOR,
+      startSha,
+      intervalMs: () => 1000,
+      queue: new GitQueue(),
+      log: silentLogger,
+      notify: () => undefined,
+    });
+    await snapshotter.init();
+    known.push({ name: "AGENT_TOKEN", values: [late] });
+    write(dir, "datei.txt", `${late}\n`);
+    await snapshotter.snapshot();
+    expect(remoteSha(remote)).toBeUndefined();
+  });
+
   it("ungültiger Startstand: Sicherung für den Lauf aus, Meldung", async () => {
     const dir = clone();
     const notes: string[] = [];

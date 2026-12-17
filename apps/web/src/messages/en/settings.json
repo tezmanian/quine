@@ -4,6 +4,10 @@
       "label": "Time limit of an agent run",
       "description": "Counted from the start of the agent and applies from the next run. After that the worker aborts the run and reports it as failed."
     },
+    "agents_gemini_enabled": {
+      "label": "Offer agent Gemini",
+      "description": "On: the Gemini CLI (plugin agent-gemini) appears in the agent selection, and agents may be saved with the plugin gemini. Set up the login (account credentials or API key) under \"Credentials\" or in the worker .env, see docs/betrieb.md. Off (default): Gemini is not offered and the server rejects new saves with the plugin gemini; agents already saved stay visible unchanged."
+    },
     "snapshot_intervalMs": {
       "label": "Interval between interim backups",
       "description": "The worker backs up the state of a running build every this many seconds, but only when something changed, on the branch quine-wip/<task>; the next run of the task continues from there. 0 turns the backup off. A project can set its own value; changes take effect without a restart."

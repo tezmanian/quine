@@ -339,6 +339,8 @@ export class WorkerSettings implements SettingsReader {
       selfTestMinGapMs?: number;
       /** Build-Commit dieses Workers; geht mit jeder Meldung als `buildSha` an den Server (ohne Angabe: kein Feld) */
       buildSha?: string;
+      /** Namen der Agent-Zugangsdaten, die in der Umgebung des Workers gesetzt sind (nie Werte; Entscheidung 0048); ohne Angabe: kein Feld */
+      agentSecretsEnv?: () => string[];
       /** Stabile Kennung (`QUINE_WORKER_ID`); ohne Angabe zufällig */
       workerId?: string;
     },
@@ -479,7 +481,7 @@ export class WorkerSettings implements SettingsReader {
         "worker.concurrency": base.concurrency,
         "agent.timeoutMs": base.timeoutMs,
         "agent.maxTimeoutMs": base.maxTimeoutMs,
-      }, this.opts.running?.(), this.netResult, { ...(disk ? { disk } : {}), ...(host && Object.keys(host).length > 0 ? { host } : {}), ...(this.opts.cleanup ? { sandboxCleanup: this.opts.cleanup() } : {}), ...(this.opts.buildSha ? { buildSha: this.opts.buildSha } : {}) });
+      }, this.opts.running?.(), this.netResult, { ...(disk ? { disk } : {}), ...(host && Object.keys(host).length > 0 ? { host } : {}), ...(this.opts.cleanup ? { sandboxCleanup: this.opts.cleanup() } : {}), ...(this.opts.buildSha ? { buildSha: this.opts.buildSha } : {}), ...(this.opts.agentSecretsEnv ? { agentSecretsEnv: this.opts.agentSecretsEnv() } : {}) });
       this.ui = this.parse(reply);
       // Hat die Web-UI den Test angefordert (neuer als das letzte Ergebnis), wird die Anforderung gemerkt und nachgeholt,
       // sobald kein Test läuft und der Mindestabstand abgelaufen ist. Jede Anforderung wird nur einmal ausgewertet;

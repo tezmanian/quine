@@ -763,6 +763,22 @@ function testsOrder(mode: ChecksMode, text: string): string {
   return text;
 }
 
+/**
+ * Auftrag zu den Wächter-Tests (`pnpm test:guards`, Vollständigkeits- und Spiegel-Tests) vor dem Commit. Nur bei gelungener
+ * Vorbereitung und `checks.mode` ≠ off; das Skript wird nur verlangt, wenn das Repo es im package.json kennt (andere Projekte nicht).
+ * Konfliktläufe committen nicht (der Worker schließt ab) und prüfen zusätzlich den Typecheck der betroffenen Pakete.
+ */
+export function guardsOrder(mode: ChecksMode, setup: SetupState, kind: "commit" | "conflict" = "commit"): string {
+  if (mode === "off" || setup !== "ok") return "";
+  const when = kind === "conflict" ? "Before you finish" : "Before the commit";
+  const lines = [
+    `If the root package.json of the repository defines the script \`test:guards\`: ${when}, run \`pnpm test:guards\` in the foreground (do not run it in the background, do not abort it early). If it is red, fix the cause and run it again.`,
+    "Note the result (green or red, and the duration) in your final summary.",
+  ];
+  if (kind === "conflict") lines.push("After the resolution, additionally run `pnpm --filter <package> typecheck` for each affected package and mention the result in the summary.");
+  return lines.join(" ");
+}
+
 /** Stand der Vorbereitung der Sandbox (`sandbox.setupCommand`): nicht eingerichtet, gelungen oder fehlgeschlagen (mit entschärfbarem Grund) */
 export type SetupState = "none" | "ok" | { failed: string };
 
@@ -831,6 +847,7 @@ export function buildPrompt(
     ...(decisionsText === "" ? [] : [decisionsText, ""]),
     setupNote(setup, mode),
     e2eNote(e2e, mode, setup),
+    guardsOrder(mode, setup),
     `${testsOrder(mode, "Run existing tests and make sure they pass.")} ${commitOrder(mode)}`,
     "At the end, answer with a short summary of what you changed.",
   ]
@@ -910,6 +927,7 @@ export function fixPrompt(task: Pick<Task, "title" | "body">, plans: readonly Pl
     ...(resumed ? [RESUMED_NOTE, ""] : []),
     setupNote(setup, mode),
     e2eNote(e2e, mode, setup),
+    guardsOrder(mode, setup),
     `${testsOrder(mode, "Run the affected tests and make sure they pass.")} ${commitOrder(mode)}`,
     "At the end, answer with a short summary: What was the cause, what did you change (and, if you changed a test, why).",
   ]
@@ -1009,6 +1027,7 @@ export function conflictPrompt(task: Pick<Task, "title" | "body">, plans: readon
     "",
     setupNote(setup, mode === "enforce" ? "agent" : mode),
     testsOrder(mode === "enforce" ? "agent" : mode, "After resolving, check as far as it is quick that the affected files are still valid (syntax, affected tests)."),
+    guardsOrder(mode === "enforce" ? "agent" : mode, setup, "conflict"),
     "At the end, answer with a short summary: Which conflicts were there and how did you resolve them?",
   ]
     .filter((line, i, all) => !(line === "" && all[i - 1] === ""))
@@ -1054,6 +1073,7 @@ export function feedbackPrompt(task: Pick<Task, "title" | "body">, plans: readon
     ...(resumed ? [RESUMED_NOTE, ""] : []),
     setupNote(setup, mode),
     e2eNote(e2e, mode, setup),
+    guardsOrder(mode, setup),
     `${testsOrder(mode, "Run the affected tests and make sure they pass.")} ${commitOrder(mode)}`,
     "At the end, answer with a short summary: What did you change per request (or why not).",
   ]
@@ -1100,6 +1120,7 @@ export function reviewAgentFixPrompt(task: Pick<Task, "title" | "body">, plans: 
     ...(resumed ? [RESUMED_NOTE, ""] : []),
     setupNote(setup, mode),
     e2eNote(e2e, mode, setup),
+    guardsOrder(mode, setup),
     `${testsOrder(mode, "Run the affected tests and make sure they pass.")} ${commitOrder(mode)}`,
     "At the end, answer with a short summary: What did you change per finding (or why not).",
   ]
@@ -1134,6 +1155,7 @@ export function checksFixPrompt(
   maxRounds: number,
   nonce: string = randomBytes(12).toString("hex"),
   roleParts?: RoleParts,
+  setup: SetupState = "none",
 ): string {
   const approved = [...plans].reverse().find((p) => p.approval?.decision === "approved");
   const begin = `<<<CHECK-DATA ${nonce}>>>`;
@@ -1159,6 +1181,7 @@ export function checksFixPrompt(
     excerpt,
     end,
     "",
+    guardsOrder("enforce", setup),
     commitOrder("enforce"),
     "At the end, answer with a short summary: What was the cause, what did you change (and, if you changed a test, why).",
   ]

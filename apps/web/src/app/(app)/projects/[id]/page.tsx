@@ -30,7 +30,7 @@ import { AgentForm } from "@/components/agent-form";
 import { AgentSecretsBoard } from "@/components/agent-secrets-board";
 import { McpServers } from "@/components/mcp-servers";
 import { parseChannels } from "@/lib/chat-channels";
-import { agentPluginNames, capabilitiesOf, withoutLegacyAgentSettings } from "@/lib/agents";
+import { agentPluginNames, capabilitiesOf, disabledAgentPlugins, withoutLegacyAgentSettings } from "@/lib/agents";
 import { AGENT_ROLE_IDS, type AgentRoleId } from "@/lib/types";
 import { getAgentSecrets, getFlakyTests, getLearning, getProposals, getReviewStats, getProject, getAgentHistory, getProjectAgents, listMcpServers, listMcpTemplates, listProjects, listSecrets, getProjectSettings, getProjectMembers, getProjectMembersHistory, getProjectRepos, getProjectNotifications, getNotificationTemplates, listSecretNames, getSettings, listPlugins, listTasksPage } from "@/lib/api";
 import { isPaused } from "@/lib/pause";
@@ -334,7 +334,8 @@ async function AgentsTab({ projectId, query, plugins, mayConfigureMcp, mayConfig
   }
   const agentParam = first(query.agent);
   const capabilities: Record<string, ReturnType<typeof capabilitiesOf>> = {};
-  const names = agentPluginNames(plugins, [...new Set(Object.values(view.defaults).map((d) => d.plugin).concat(view.agents.map((a) => a.plugin)))]);
+  const disabled = disabledAgentPlugins(await getSettings().catch(() => undefined));
+  const names = agentPluginNames(plugins, [...new Set(Object.values(view.defaults).map((d) => d.plugin).concat(view.agents.map((a) => a.plugin)))], disabled);
   for (const n of names) capabilities[n] = capabilitiesOf(plugins, n);
   if (agentParam !== undefined) {
     const existing = view.agents.find((a) => a.id === agentParam);

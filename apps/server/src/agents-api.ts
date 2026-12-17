@@ -15,6 +15,10 @@ import { REGISTRY, type AgentChange } from "./settings.js";
  * Felder, die die Fähigkeiten des Plugins nicht abdecken (`capabilities`), werden ignoriert und in `ignored` gemeldet.
  */
 
+const GEMINI_SETTING = "agents.gemini.enabled";
+const GEMINI_PLUGIN = "gemini";
+const GEMINI_OFF = "Der Agent Gemini ist ausgeschaltet (Einstellung agents.gemini.enabled)";
+
 const defaultsBody = z.object({ defaults: z.record(defaultEntrySchema.partial().strict()), version: z.string().max(200).optional() }).strict();
 const projectListBody = z.object({ agents: z.array(projectAgentSchema).max(AGENT_ROLE_IDS.length * 10), version: z.string().max(200).optional() }).strict();
 const addBody = z.object({
@@ -74,6 +78,12 @@ export function mountAgents(api: Hono, quine: Quine, actorOf: (c: Context) => Ac
   const reviewEnabled = (projectId: string): boolean => {
     const def = REGISTRY.find((e) => e.key === "review.agent");
     return def !== undefined && def.type === "choice" ? settings.resolve(def, projectId).value !== "off" : true;
+  };
+
+  /** Agent Gemini angeboten (`agents.gemini.enabled`, global, Standard aus)? */
+  const geminiEnabled = (): boolean => {
+    const def = REGISTRY.find((e) => e.key === GEMINI_SETTING);
+    return def !== undefined && def.type === "bool" ? settings.resolve(def).value : false;
   };
 
   /** Entfernt Felder, die das Plugin nicht kann (Plugin = das wirksame: Eintrag, sonst Standard der Rolle) */
@@ -150,6 +160,11 @@ export function mountAgents(api: Hono, quine: Quine, actorOf: (c: Context) => Ac
       const { hash: _hash, overridden: _overridden, ...plain } = a;
       agentSchema.parse(plain);
     }
+    // Gemini nur bei eingeschalteter Einstellung; bereits gespeicherte Agenten mit gemini bleiben unverändert erlaubt
+    if (!geminiEnabled()) {
+      const wasGemini = new Set(before.filter((b) => resolveAgent(defaults, b).plugin === GEMINI_PLUGIN).map((b) => b.id));
+      if (resolved.some((a) => a.plugin === GEMINI_PLUGIN && !wasGemini.has(a.id))) throw new ApiError(400, "invalid_agents", GEMINI_OFF);
+    }
     const problems = checkLimits(resolved, { reviewEnabled: reviewEnabled(projectId) });
     if (problems.length > 0) throw new ApiError(400, "invalid_agents", problems.join("; "));
     // MCP-Server (Entscheidung 0037): eigene Zuordnungen müssen im Projekt existieren
@@ -220,6 +235,7 @@ export function mountAgents(api: Hono, quine: Quine, actorOf: (c: Context) => Ac
     const clean: Partial<Record<AgentRoleId, Partial<AgentDefault>>> = {};
     for (const [role, fields] of Object.entries(body.defaults) as [AgentRoleId, Partial<AgentDefault>][]) {
       const plugin = fields.plugin ?? agents.getDefaults()[role].plugin;
+      if (fields.plugin === GEMINI_PLUGIN && agents.getDefaults()[role].plugin !== GEMINI_PLUGIN && !geminiEnabled()) throw new ApiError(400, "invalid_agents", GEMINI_OFF);
       const bad = unsupportedFields(fields, plugins.capabilitiesOf(plugin));
       const copy: Record<string, unknown> = { ...fields };
       for (const b of bad) {

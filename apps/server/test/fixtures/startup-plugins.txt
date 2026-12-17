@@ -1,4 +1,5 @@
 @quine/plugin-agent-fake
+@quine/plugin-agent-gemini
 @quine/plugin-agent-other
 @quine/plugin-analyzer-fake
 @quine/plugin-chat-fake

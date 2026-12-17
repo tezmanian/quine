@@ -1,0 +1,9 @@
+# Wächter-Tests: Vollständigkeits- und Spiegel-Tests, die `pnpm test:guards` vor jedem Push ausführt.
+# Ein Pfad je Zeile (relativ zur Wurzel), alphabetisch. Neue Vollständigkeits-/Spiegel-Tests gehören hierher.
+apps/server/test/export.test.ts
+apps/server/test/settings-format-mirror.test.ts
+apps/server/test/startup.test.ts
+apps/server/test/ui-actions.test.ts
+apps/web/test/i18n-messages.test.ts
+apps/web/test/messages-areas.test.ts
+apps/web/test/settings-i18n.test.ts

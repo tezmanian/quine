@@ -390,11 +390,13 @@ export class Snapshotter {
   private readonly reported = new Set<string>();
   /** Hinweise zu Secret-Mustern (`warn`), die schon im Live-Log standen: einmal je Lauf */
   private readonly warnedPatterns = new Set<string>();
-  private readonly secrets: string[];
+  /** Bei jedem Zugriff neu: später dazukommende Werte (erneuerte Zugangsdaten) gelten sofort */
+  private get secrets(): string[] {
+    return secretValues(this.opts.auth, this.opts.secrets);
+  }
   private readonly checkMs: number;
 
   constructor(private readonly opts: SnapshotterOptions) {
-    this.secrets = secretValues(opts.auth, opts.secrets);
     this.checkMs = opts.checkMs ?? 5_000;
   }
 

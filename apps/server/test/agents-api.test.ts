@@ -388,3 +388,50 @@ describe("Version der Agentenliste (If-Match)", () => {
     expect(rs.map((r) => r.status).sort()).toEqual([200, 409]);
   });
 });
+
+describe("Agent Gemini (agents.gemini.enabled, Entscheidung 0046 B)", () => {
+  const gemini = { id: "implementer", role: "implementer", plugin: "gemini" };
+  const list = (extra: object[] = []) => ({ agents: [{ id: "planner", role: "planner" }, gemini, ...extra] });
+
+  it("Einstellung: global, Standard aus, nur true/false", async () => {
+    const h = await setup();
+    const view = (await h.api<{ global: Record<string, { ui: unknown; default: unknown }>; registry: { key: string; scope: string; type: string; section: string }[] }>("GET", "/api/settings")).json;
+    expect(view.global["agents.gemini.enabled"]).toEqual({ ui: null, default: false });
+    expect(view.registry.find((e) => e.key === "agents.gemini.enabled")).toMatchObject({ scope: "global", type: "bool", section: "worker" });
+    expect((await h.api("PATCH", "/api/settings", { "agents.gemini.enabled": "ja" })).status).toBe(400);
+  });
+
+  it("aus: Speichern mit plugin=gemini wird abgelehnt (Liste, Anlegen, Standards); ein anderes Plugin geht", async () => {
+    const h = await setup();
+    const p = await h.project();
+    const put = await h.api<Err>("PUT", `/api/projects/${p.id}/agents`, list());
+    expect(put.status).toBe(400);
+    expect(put.json.error.message).toContain("agents.gemini.enabled");
+    expect((await h.api("POST", `/api/projects/${p.id}/agents`, { agent: { ...gemini, id: "extra" } })).status).toBe(400);
+    expect((await h.api("PUT", "/api/agent-defaults", { defaults: { implementer: { plugin: "gemini" } } })).status).toBe(400);
+    expect(h.quine.agents.getDefaults().implementer.plugin).not.toBe("gemini");
+    expect((await h.api("PUT", `/api/projects/${p.id}/agents`, { agents: [{ id: "planner", role: "planner" }, { id: "implementer", role: "implementer", plugin: "codex" }] })).status).toBe(200);
+  });
+
+  it("an: Speichern mit plugin=gemini wird angenommen; danach aus: bestehender Agent bleibt, neuer wird abgelehnt", async () => {
+    const h = await setup();
+    const p = await h.project();
+    expect((await h.api("PATCH", "/api/settings", { "agents.gemini.enabled": true })).status).toBe(200);
+    expect((await h.api("PUT", `/api/projects/${p.id}/agents`, list())).status).toBe(200);
+    expect((await h.api("PATCH", "/api/settings", { "agents.gemini.enabled": false })).status).toBe(200);
+    // unverändert erneut speichern (z. B. Reihenfolge) ist erlaubt, ein weiterer Gemini-Agent nicht
+    expect((await h.api("PUT", `/api/projects/${p.id}/agents`, list([{ id: "reviewer", role: "reviewer" }]))).status).toBe(200);
+    expect((await h.api("PUT", `/api/projects/${p.id}/agents`, list([{ id: "reviewer", role: "reviewer", plugin: "gemini" }]))).status).toBe(400);
+    const v = await h.api<View>("GET", `/api/projects/${p.id}/agents`);
+    expect(v.json.agents.find((a) => a.id === "implementer")?.plugin).toBe("gemini");
+  });
+
+  it("Zugangsdaten GEMINI_API_KEY und GEMINI_OAUTH_CREDS_JSON erscheinen in der Liste, nie mit Wert", async () => {
+    const h = await setup({ extraPlugins: ["agent-gemini-fake"], env: { QUINE_SECRETS_KEY: "ab".repeat(32) } });
+    const value = ["tok", "gemini", "z".repeat(24)].join("-");
+    const names = (await h.api<{ secrets: { name: string }[] }>("GET", "/api/agent-secrets")).json.secrets.map((s) => s.name);
+    expect(names).toEqual(expect.arrayContaining(["GEMINI_API_KEY", "GEMINI_OAUTH_CREDS_JSON"]));
+    expect((await h.api("PUT", "/api/agent-secrets/GEMINI_API_KEY", { value })).status).toBe(200);
+    expect(JSON.stringify((await h.api("GET", "/api/agent-secrets")).json)).not.toContain(value);
+  });
+});
