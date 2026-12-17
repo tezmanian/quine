@@ -133,3 +133,19 @@ When a task kind/outcome is exempt (e.g. check tasks without PR), grep all consu
 - Belege: E232, E236, E237
 
 Validate externally supplied IDs (projectId etc.) before joining them into filesystem paths, but read-only/scheduler paths must treat an unsafe ID as 'nothing found' rather than throw; test both.
+
+### failure-classify-structured-first
+- Rollen: implementer, reviewer
+- Pfad: apps/worker/**
+- Seit: 2026-12-17
+- Belege: E267, E268, E278, E279
+
+Classify a tool run as network/not-run only from stderr and exit code when stdout holds no valid (or truncated) report; a valid report is never a failure. Cover all hosts (npm, packagist, osv), warning-only stderr and oversized output with tests.
+
+### restore-baseline-is-pre-run-commit
+- Rollen: implementer, reviewer
+- Pfad: {apps/worker,plugins/agent-*}/**
+- Seit: 2026-12-17
+- Belege: E271, E272, E273, E275
+
+When resetting or restoring agent-touched files (e.g. .claude/agents), compare against the commit/state before the run, not the working tree or HEAD, so agent commits cannot slip into the PR; restore must also be correct when setup fails early. Test commit, abort and early-failure paths.
