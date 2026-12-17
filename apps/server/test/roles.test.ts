@@ -149,23 +149,22 @@ describe("Rollen je Route", () => {
     expect(await snapshot(h)).toBe(before);
   });
 
-  it("viewer, member, maintainer, admin: genau die Tabelle gilt; abgewiesene Aufrufe ändern nichts", async () => {
+  // je Rolle ein Test (jeder für sich unter 5 s); der Zustand wird nur vor abgewiesenen Aufrufen gesichert
+  it.each(["viewer", "member", "maintainer", "admin"] as const)("%s: genau die Tabelle gilt; abgewiesene Aufrufe ändern nichts", async (role) => {
     const { h, tokens } = await withRoles();
-    for (const role of ["viewer", "member", "maintainer", "admin"] as const) {
-      const call = asSession(h, tokens[role]);
-      for (const { method, path } of apiRoutes(h)) {
-        if (method === "POST" && path === "/api/auth/logout") continue; // beendet die Sitzung, eigener Test
-        const access = ROUTE_ACCESS[`${method} ${path}`];
-        const allowed = access !== undefined && roleAllows(role, access);
-        const before = await snapshot(h);
-        const r = await call(method, concrete(path), method === "GET" ? undefined : {});
-        const label = `${role} ${method} ${path}`;
-        if (allowed) expect([label, r.status === 401 || r.status === 403]).toEqual([label, false]);
-        else {
-          expect([label, r.status]).toEqual([label, 403]);
-          expect([label, await snapshot(h)]).toEqual([label, before]);
-          expect(r.json).toMatchObject({ error: { code: "forbidden" } });
-        }
+    const call = asSession(h, tokens[role]);
+    for (const { method, path } of apiRoutes(h)) {
+      if (method === "POST" && path === "/api/auth/logout") continue; // beendet die Sitzung, eigener Test
+      const access = ROUTE_ACCESS[`${method} ${path}`];
+      const allowed = access !== undefined && roleAllows(role, access);
+      const before = allowed ? undefined : await snapshot(h);
+      const r = await call(method, concrete(path), method === "GET" ? undefined : {});
+      const label = `${role} ${method} ${path}`;
+      if (allowed) expect([label, r.status === 401 || r.status === 403]).toEqual([label, false]);
+      else {
+        expect([label, r.status]).toEqual([label, 403]);
+        expect([label, await snapshot(h)]).toEqual([label, before]);
+        expect(r.json).toMatchObject({ error: { code: "forbidden" } });
       }
     }
   });
