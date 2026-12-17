@@ -885,13 +885,18 @@ export const FINDING_REPRO_SUMMARY = "For each finding list: test name, red befo
  * Baustein „Befund erst per Test nachstellen“ für Fix-Läufe mit Review-Befunden. `subject` nennt, worauf sich die Schritte beziehen.
  * Die Test-Namen stehen auch in der Commit-Nachricht: Der Review der Folgerunde liest sie über `git log` und prüft die Tests.
  */
-export function findingRepro(subject: string): string[] {
+export function findingRepro(subject: string, mode: ChecksMode = "agent"): string[] {
+  const off = mode === "off";
   return [
     `Reproduce every important finding in ${subject} with a test first (mandatory order):`,
     "1. Write down the scenario of the finding (input -> wrong result).",
-    "2. Write a test that checks exactly this scenario and is RED before the fix. Run it and note the red run briefly.",
-    "3. Fix the cause, the test turns green. Also cover related cases from the same finding (other formats, hosts, limits).",
-    `4. ${FINDING_REPRO_SUMMARY} Put the same test names per finding into the commit message, so the next review round can check them. If a test is not possible (e.g. a pure documentation finding), give the reason instead.`,
+    off
+      ? "2. Write a test that checks exactly this scenario and would be RED before the fix. Project setting checks.mode=off: do NOT run it; note in the summary that the red run was not executed."
+      : "2. Write a test that checks exactly this scenario and is RED before the fix. Run it and note the red run briefly.",
+    off
+      ? "3. Fix the cause, so the test would turn green (not executed, CI checks). Also cover related cases from the same finding (other formats, hosts, limits)."
+      : "3. Fix the cause, the test turns green. Also cover related cases from the same finding (other formats, hosts, limits).",
+    `4. ${FINDING_REPRO_SUMMARY}${off ? " State that red/green were not run because checks.mode=off." : ""} Commit the fix and the tests yourself (do not leave them to the worker) and put the same test names per finding into the commit message, so the next review round can check them. If a test is not possible (e.g. a pure documentation finding), give the reason instead.`,
   ];
 }
 
@@ -940,7 +945,7 @@ export function fixPrompt(task: Pick<Task, "title" | "body">, plans: readonly Pl
           neutralizeData(fix.reviewFindings).replaceAll(nonce, "[marker removed]"),
           `<<<END FINDINGS ${nonce}>>>`,
           "",
-          ...findingRepro("the findings above"),
+          ...findingRepro("the findings above", mode),
           "",
         ]),
     ...(resumed ? [RESUMED_NOTE, ""] : []),
@@ -1136,7 +1141,7 @@ export function reviewAgentFixPrompt(task: Pick<Task, "title" | "body">, plans: 
     neutralizeData(fix.text).replaceAll(nonce, "[marker removed]"),
     end,
     "",
-    ...findingRepro("the findings above"),
+    ...findingRepro("the findings above", mode),
     "",
     ...(resumed ? [RESUMED_NOTE, ""] : []),
     setupNote(setup, mode),
@@ -1323,6 +1328,7 @@ export function followUpRoundSection(base: string): string[] {
   return [
     "Follow-up round: Fix runs after an earlier review name a test per finding (test name, red before, green after) in their commit messages.",
     `If \`git log origin/${base}..HEAD\` contains such fix commits, check for each named test: Does it exist in the diff? Does it really cover the earlier finding (not just green, but the scenario input -> wrong result)? Does it cover related cases (other formats, hosts, limits)? A missing or non-matching test is an "important" finding. A finding the fix reports as not testable needs a plausible reason, otherwise it is "important".`,
+    "A fix commit that addresses an earlier review finding (any commit after the first implementation commit that is not a pure conflict or CI repair) but names no test and no reason is an \"important\" finding too: the evidence is missing, do not skip the check silently. If no such fix commit exists (first round), skip this section.",
     "",
   ];
 }

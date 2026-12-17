@@ -42,6 +42,24 @@ describe("Baustein „Befund erst per Test nachstellen“", () => {
     expect(lines.slice(1).map((l) => l[0])).toEqual(["1", "2", "3", "4"]);
   });
 
+  it("widerspricht bei checks.mode=off nicht dem Testverbot", () => {
+    const off = reviewAgentFixPrompt(task, [], agent, false, "n", "off");
+    expect(off).toContain("Run NO tests");
+    expect(off).toContain("do NOT run it");
+    expect(off).not.toContain(MARK);
+    expect(off).not.toContain("Run it and note the red run");
+    const fixOff = fixPrompt(task, [], { ...ci, reviewFindings: "Befund X" }, false, "n", "off");
+    expect(fixOff).toContain("do NOT run it");
+    expect(fixOff).not.toContain(MARK);
+    expect(reviewAgentFixPrompt(task, [], agent, false, "n", "agent")).toContain(MARK);
+  });
+
+  it("verlangt, dass der Fix-Agent selbst committet, und der Review wertet fehlende Test-Angaben als Befund", () => {
+    expect(findingRepro("x").join("\n")).toContain("Commit the fix and the tests yourself");
+    const t = reviewPrompt(task, [], { base: "main", headSha: SHA }, undefined, "n");
+    expect(t).toContain("names no test and no reason");
+  });
+
   it("reviewPrompt prüft in der Folgerunde die genannten Tests", () => {
     const t = reviewPrompt(task, [], { base: "main", headSha: SHA }, undefined, "n");
     expect(t).toContain("Follow-up round");
