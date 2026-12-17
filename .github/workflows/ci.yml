@@ -83,4 +83,13 @@ jobs:
           ENV
           cp deploy/worker-plugins.example.json deploy/worker-plugins.json
       - run: docker compose -f deploy/docker-compose.yml config --quiet
-      - run: docker build -f deploy/Dockerfile -t quine:local .
+      # Basis-Images aus dem Spiegel mirror.gcr.io (Docker Hub lieferte am 16.12. zeitweise 401/429). Bis zu drei Versuche,
+      # der letzte direkt von Docker Hub, falls der Spiegel selbst ausfällt.
+      - name: Image bauen
+        run: |
+          for registry in mirror.gcr.io/library mirror.gcr.io/library docker.io/library; do
+            if docker build -f deploy/Dockerfile --build-arg IMAGE_REGISTRY="$registry" -t quine:local .; then exit 0; fi
+            echo "::warning::docker build mit $registry fehlgeschlagen, neuer Versuch in 30 s"
+            sleep 30
+          done
+          exit 1
