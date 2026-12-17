@@ -144,16 +144,19 @@ export function isNonBehaviorFile(file: string): boolean {
 /** Dateien der öffentlichen Oberfläche: API-Routen (`app.ts`, `*-api.ts`), Einstellungen, MCP-Tools des Servers und das Plugin-SDK */
 const SURFACE = [/^apps\/server\/src\/(app|settings)\.ts$/, /^apps\/server\/src\/[^/]*-api\.ts$/, /^apps\/server\/src\/mcp(-[^/]*\.ts$|\/)/, /^packages\/plugin-sdk\//];
 
+/** Themendateien, auf die SPEC.md und ARCHITECTURE.md als Inhaltsverzeichnisse verweisen (z. B. bei Quine selbst) */
+const DOCS_TOPIC = /^docs\/(spec|architecture)\/[^/]+\.md$/;
+
 /**
- * `apps/<x>` und `packages/<x>` der geänderten Dateien (ohne Test-, Fixture- und Konfigurationsdateien); ob SPEC.md oder
- * ARCHITECTURE.md dabei ist; und welche Dateien der öffentlichen Oberfläche berührt sind
+ * `apps/<x>` und `packages/<x>` der geänderten Dateien (ohne Test-, Fixture- und Konfigurationsdateien); ob SPEC.md,
+ * ARCHITECTURE.md oder eine ihrer Themendateien (`docs/spec/`, `docs/architecture/`) dabei ist; und welche Dateien der öffentlichen Oberfläche berührt sind
  */
 export function docsFacts(files: readonly string[]): { packages: string[]; docsTouched: boolean; surface: string[] } {
   const packages = new Set<string>();
   const surface = new Set<string>();
   let docsTouched = false;
   for (const f of files) {
-    if (f === "SPEC.md" || f === "ARCHITECTURE.md") docsTouched = true;
+    if (f === "SPEC.md" || f === "ARCHITECTURE.md" || DOCS_TOPIC.test(f)) docsTouched = true;
     if (isNonBehaviorFile(f)) continue;
     const m = /^(apps|packages)\/([^/]+)\//.exec(f);
     if (m) packages.add(`${m[1]}/${m[2]}`);
