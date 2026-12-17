@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { Learning, violatesSafety, MAX_RULE_TEXT, proposalBody } from "../src/learning.js";
+import { Learning, violatesSafety, normalizeGlob, MAX_RULE_TEXT, proposalBody } from "../src/learning.js";
 import { LearningEvents, type LearningMode } from "../src/learning-events.js";
 import { silentLogger } from "../src/log.js";
 import { DEFAULT_ALWAYS_HUMAN } from "../src/settings.js";
@@ -313,5 +313,43 @@ describe("Wirkung im Auftrag an den Worker (Baustein B)", () => {
     await s.add(1);
     const claim = await s.learning.claimInfo("p", { kind: "analyze", toSeq: 4 });
     expect(claim).toMatchObject({ kind: "analyze", impact: [{ id: "alt", ageDays: 5, before: 2, after: 1 }] });
+  });
+});
+
+describe("normalizeGlob und Pfadbereiche", () => {
+  it("schreibt Klammern in die Kommaliste um", () => {
+    expect(normalizeGlob("{apps/worker,plugins/agent-*}/**")).toEqual({ glob: "apps/worker/**, plugins/agent-*/**" });
+    expect(normalizeGlob("src/{a,b}/{x,y}.ts")).toEqual({ glob: "src/a/x.ts, src/a/y.ts, src/b/x.ts, src/b/y.ts" });
+    expect(normalizeGlob("{a,b}/x, c/{d,e}")).toEqual({ glob: "a/x, b/x, c/d, c/e" });
+    expect(normalizeGlob("{a,a}/x, a/x")).toEqual({ glob: "a/x" });
+  });
+
+  it("lässt Kommaliste und einfache Globs unverändert", () => {
+    expect(normalizeGlob("apps/worker/**, plugins/agent-*/**")).toEqual({ glob: "apps/worker/**, plugins/agent-*/**" });
+    expect(normalizeGlob("src/?.ts")).toEqual({ glob: "src/?.ts" });
+  });
+
+  it("lehnt verschachtelte, leere und unbalancierte Klammern ab", () => {
+    for (const g of ["{a,{b,c}}/x", "{}/x", "{a,}/x", "{a,b/x", "a,b}/x", "[a-z]/x"]) {
+      const n = normalizeGlob(g);
+      if ("glob" in n) expect(violatesSafety({ text: "ok", glob: n.glob })).toBeDefined();
+      else expect(n.error).toContain("Pfadbereich");
+    }
+    expect(normalizeGlob("{a,b}{c,d}{e,f}{g,h}{i,j}/x")).toHaveProperty("error");
+  });
+
+  it("violatesSafety lehnt {}, [] ab", () => {
+    expect(violatesSafety({ text: "ok", glob: "{a,b}/x" })).toContain("Glob-Syntax");
+    expect(violatesSafety({ text: "ok", glob: "src/[ab].ts" })).toContain("Glob-Syntax");
+    expect(violatesSafety({ text: "ok", glob: "a/**, b/*" })).toBeUndefined();
+  });
+
+  it("Übernahme: umgeschriebener Pfad in accepted, Grund in rejected", async () => {
+    const s = setup({ minEvents: 2 });
+    await s.add(2);
+    const out = await s.learning.completeAnalysis({ projectId: "p", toSeq: 2, result: { rules: [rule("ok", { glob: "{apps/worker,plugins/agent-*}/**" }), rule("nested", { glob: "{a,{b,c}}/x" }), rule("klass", { glob: "src/[ab].ts" })] } });
+    expect(out.accepted.map((r) => [r.id, r.glob])).toEqual([["ok", "apps/worker/**, plugins/agent-*/**"]]);
+    expect(out.rejected.map((r) => r.id)).toEqual(["nested", "klass"]);
+    expect(out.rejected[0]?.reason).toContain("verschachtelte");
   });
 });
