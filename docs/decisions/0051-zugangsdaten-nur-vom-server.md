@@ -13,7 +13,7 @@ Bezüge: 0048 (Agent-Zugangsdaten in der UI), 0037 (Tresor), 0017 (Deployment), 
 - **Transport nach 0048 (2c):** nur über https oder bei Loopback/Compose-Netz (`agentSecrets.allowPlainHttpHosts`). Ein Worker auf einem anderen Rechner per http bekommt nichts und braucht die `.env`.
 - **SCM-Token:** `GITHUB_TOKEN` (`scm-github`; entsprechend `GITEA_TOKEN`, `GITLAB_TOKEN`, je in `permissions.secrets` des Plugins) kommt im Worker **nur** aus der `.env`: `startup.ts` baut den `PluginHost` mit `envSecretSource(env)`. Der Worker braucht es für Klonen und Push. Der Server hat das Token selbst schon in seiner `.env`.
 - `deploy/docker-compose.yml` reicht `GITHUB_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN` und `CODEX_AUTH_JSON` an den Worker durch; `QUINE_WORKER_TOKEN` ist ein gemeinsames Token für alle Worker (Server: `config.workerToken`).
-- Das Audit kennt schon `agent_secret.set`, `.delete` und `.test` (`audit-log.ts`); eine Ausgabe je Job (Claim) ist dort nicht erfasst (Annahme nach Stichprobe, im Baustein E zu prüfen).
+- Das Audit kennt schon `agent_secret.set`, `.delete`, `.test` und `.refresh` (Rückgabe erneuerter Agent-Werte, `agent-secrets-api.ts`) (`audit-log.ts`); eine Ausgabe je Job (Claim) ist dort nicht erfasst (Annahme nach Stichprobe, im Baustein E zu prüfen).
 - `packages/plugin-sdk/src/index.ts` bleibt unverändert.
 - **Nicht belegt:** Aussagen zu GitHub-App-Installationstoken (Laufzeit, Repo-Begrenzung, Rechte) und zu TLS stammen aus dem Wissensstand, nicht aus einer Doku, die ich einsehen konnte. Sie stehen unten als **Annahme** und sind vor Baustein A gegen die Anbieter-Doku zu belegen. Ebenso nicht belegt ist, wie `scm-gitea` und `scm-gitlab` ihr Token im Worker verwenden (Git-Remote, Header, API); das ist vor Baustein A zu lesen.
 
@@ -90,7 +90,7 @@ Die Worker-ID (`QUINE_WORKER_ID`) bindet das Token: Ein Token je Worker gilt nur
 
 ### 5. Rechte und Audit
 
-- **Audit je Ausgabe:** Neue Aktionen, z. B. `worker_secret.issue` und `agent_secret.refresh` (Erneuerung über den Job-Token-Endpunkt; Namen sind Vorschläge), mit **Name des Secrets, Job, Worker, Zeit, Quelle** (Projekt/global/Server-`.env`) und **ohne Wert**, auch nicht als Länge oder Prüfsumme. Verweigerte Ausgaben (http, Rückfall aus, Name nicht deklariert) werden mit Grund vermerkt.
+- **Audit je Ausgabe:** Neue Aktionen, z. B. `worker_secret.issue` und `worker_secret.refresh` (Erneuerung der SCM-Token; getrennt vom vorhandenen `agent_secret.refresh`, damit Ausgabe und Rückgabe nicht vermischt werden; Erneuerung über den Job-Token-Endpunkt; Namen sind Vorschläge), mit **Name des Secrets, Job, Worker, Zeit, Quelle** (Projekt/global/Server-`.env`) und **ohne Wert**, auch nicht als Länge oder Prüfsumme. Verweigerte Ausgaben (http, Rückfall aus, Name nicht deklariert) werden mit Grund vermerkt.
 - **Begrenzung:** Ausgegeben werden nur Namen, die das Plugin des Jobs (Agent und SCM) in `permissions.secrets` deklariert **und** die der Job braucht (SCM-Token nur für das Repo des Jobs; Agent-Namen nur für den gewählten Agenten). Andere Tresor-Werte gehen nie mit.
 - Ein widerrufenes oder unbekanntes Worker-Token bekommt weder Jobs noch Werte.
 
@@ -131,7 +131,7 @@ G wird jeweils im PR des zugehörigen Bausteins mitgeliefert; die Zeile steht hi
 3. https: Vorschlag Reverse-Proxy; TLS im Server nur auf Wunsch.
 4. Token je Worker: Vorschlag ja, gemeinsames Token bleibt gültig.
 5. `scm-gitea`/`scm-gitlab`: Vorschlag, vorerst nur PAT je Job; Projekt-Token später.
-6. Soll das SCM-Token bei sehr langen Jobs erneuert werden (Ablauf bei 1 h, Annahme)? Vorschlag: ja, der Worker holt bei Bedarf ein neues Token über einen **neuen** Job-Token-Endpunkt (existiert heute nicht; Teil von Baustein A, mit Audit `agent_secret.refresh`).
+6. Soll das SCM-Token bei sehr langen Jobs erneuert werden (Ablauf bei 1 h, Annahme)? Vorschlag: ja, der Worker holt bei Bedarf ein neues Token über einen **neuen** Job-Token-Endpunkt (existiert heute nicht; Teil von Baustein A, mit Audit `worker_secret.refresh`).
 7. Soll der Worker bei abgeschaltetem Rückfall ohne Server-Verbindung gar keine Jobs annehmen? Vorschlag: ja (er hat ohnehin keine).
 8. Verschlüsselung mit dem Schlüssel des Workers (3a, vom Betreiber verlangt, Ticket #570): Zu klären ist nur (a) gegen (b). Vorschlag (b): nur zusätzlich zu https, per http gibt es weiterhin nichts. (a) (Ausgabe per http mit bestätigtem Schlüssel) bleibt wählbar, ist aber zurückgestellt, bis die Integritätsfrage gelöst ist: Müssen Job-Inhalte per http vor Veränderung geschützt werden, z. B. durch eine Signatur des Servers über die Claim-Antwort mit einem Schlüssel, dessen Fingerabdruck der Worker kennt? Vorschlag: ja, vor jeder http-Freigabe. Ohne Antwort bleibt für Worker außerhalb des eigenen Netzes nur https.
 
