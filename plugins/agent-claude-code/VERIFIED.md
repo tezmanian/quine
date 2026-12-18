@@ -81,6 +81,23 @@ Aufbau: temporäres Repo mit `.claude/agents/pr-agent.md`, `CLAUDE_CONFIG_DIR` a
 - Wie die CLI eine mit `--permission-prompts none` automatisch abgelehnte Werkzeugnutzung im Stream meldet. Das Plugin verlässt sich auf `result.permission_denials` (dokumentiert) und erkennt zusätzlich den Text im `tool_result`.
 - Unter Windows ist `claude` auf diesem Rechner nicht im Suchpfad; `detect()` meldet hier `installed: false`. Läufe sind davon nicht abhängig (die CLI liegt im Image).
 
+## Subagents: Obergrenze, Tiefe, Hintergrund-Zählung und Wächter (Entscheidung 0049, Baustein B), Stand 2026-12-17, ohne Token
+
+- **Geprüft (vitest, ohne CLI und ohne Token):**
+  - das Hook-Skript (`src/subagent-guard.ts`, `GUARD_SCRIPT`) mit echtem `node` und JSON-Eingaben: Zähler über `PreToolUse` (Aufruf von `Agent`/`Task`, belegt einen Platz), `SubagentStart`, `SubagentStop` (gibt den Platz frei) und `PostToolUseFailure` (Aufruf scheiterte vor dem Start); `PostToolUse` gibt keinen Platz mehr frei, weil Hintergrund-Subagents nach dem frühen `tool_result` weiterlaufen. Der (`max`+1)-te gleichzeitige Aufruf und ein Aufruf mit `agent_id` (Tiefe 2) werden abgelehnt; parallele Aufrufe unter Sperre ohne Verlust; kaputte Eingabe oder kaputter Zähler ⇒ Ablehnung (fail closed)
+  - Dateimodi (Skript 0444, Verzeichnis 0555, `state/` 0700, echter Lauf des Anlegeskripts) und Integritätsprüfung (SHA-256 des Skripts, Form des Zählers)
+  - der Stream-Auswerter (mehr als `max` gleichzeitig, Verschachtelung über `parent_tool_use_id`, Hintergrund-Subagents bis zur Abschlussmeldung) mit **nachgebauten** Zeilen
+  - Umgebung und `--settings` im Adapter mit Test-Prozess
+- **Nicht belegt** (braucht einen echten Lauf mit Token, Baustein E):
+  - ob der `PreToolUse`-Hook den `Agent`-Aufruf sicher ablehnt (`permissionDecision: deny`) und ob Hooks in Subagents feuern (`agent_id` in der Eingabe)
+  - Eingabe von `SubagentStart`/`SubagentStop` (`agent_id`) und ob `SubagentStop` für jeden Subagent kommt
+  - Form des Hintergrundstarts und der Abschlussmeldung im Strom
+  - ob die Variablen `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`, `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` und `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` in CLI 2.1.330 wirken (laut Nachtrag der Entscheidung ab 2.1.63; die Messung zeigt in `init.tools` noch `Task`, der Hook-Matcher deckt `Agent|Task` ab)
+  - ob die Zeitgrenze (`ws.spawn`) laufende Hintergrund-Subagents mitbeendet
+  - ob `node` (Hook) und `sha256sum` (Integritätsprüfung) im Sandbox-Image liegen; fehlt eines davon, scheitert der Lauf (fail closed)
+- **Annahme:** Die Umgebungsvariable ist die primäre Grenze, Hook und Stream-Auswerter sind Gegenprüfungen. Siehe `inbox/2026-12-17-subagents-b-befunde.md`.
+- Der Mechanismus bleibt aus (`SUBAGENTS_ENABLED = false`, `capabilities.subagents = false`).
+
 ## Subagent-Definitionen über `--agents` (Entscheidung 0049, Baustein D): nicht mit echter CLI belegt
 
 Belegt nur durch Tests mit Frontmatter-Fixtures und temporärem Git-Repo (`test/subagents.test.ts`): Definitionen kommen nur aus `refs/quine/default-branch` (und, falls vorhanden, `agents/` der Sammlung), das Frontmatter wird nach einer Allowlist gesäubert, `--agents` enthält nie `tools`. **Nicht belegt** (braucht Token): dass die CLI 2.1.330 `--agents` so annimmt, dass sie die Definitionen in `init.agents` zeigt und dass sie ohne `tools` höchstens die Rechte des Hauptlaufs erben. Die Funktion bleibt aus (`capabilities.subagents = false`).

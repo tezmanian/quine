@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AgentEvent, AgentTask, SpawnedProcess, Workspace } from "@quine/plugin-sdk";
 import { StreamTranslator, type FinishInfo } from "../src/translate.js";
+import { GUARD_SCRIPT_SHA256 } from "../src/subagent-guard.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const fixturePath = (name: string): string => join(here, "fixtures", `${name}.jsonl`);
@@ -144,8 +145,13 @@ export class FakeWorkspace implements Workspace {
   /** Zustand von `.claude/agents` zu jedem Start eines Prozesses (zeigt, was `claude` sah) */
   agentsSeenBySpawn: Array<string[] | undefined> = [];
   /** Antwort auf exec (außer Aus- und Einblenden von `.claude/agents`, das nachgebildet wird); Standard: `mktemp` liefert ein Verzeichnis, alles andere gelingt */
-  execHandler: (cmd: string[]) => ExecResult | Promise<ExecResult> = (cmd) =>
-    cmd[0] === "mktemp" ? { code: 0, stdout: "/tmp/quine-claude-aB3dEf\n", stderr: "" } : { code: 0, stdout: "", stderr: "" };
+  execHandler: (cmd: string[]) => ExecResult | Promise<ExecResult> = (cmd) => {
+    if (cmd[0] === "mktemp") return { code: 0, stdout: "/tmp/quine-claude-aB3dEf\n", stderr: "" };
+    // Unverändert wirkender Subagent-Wächter (Integritätsprüfung nach dem Lauf)
+    if (cmd[0] === "sha256sum") return { code: 0, stdout: `${GUARD_SCRIPT_SHA256}  ${cmd[2] ?? ""}\n`, stderr: "" };
+    if (cmd[0] === "cat" && cmd[2]?.endsWith("/state/counter.json")) return { code: 0, stdout: '{"pending":0,"running":[]}', stderr: "" };
+    return { code: 0, stdout: "", stderr: "" };
+  };
 
   private agentsScript(cmd: string[]): ExecResult {
     if (cmd[2]?.includes("echo present")) {

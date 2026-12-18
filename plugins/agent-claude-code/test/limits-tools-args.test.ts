@@ -188,3 +188,44 @@ describe("Aufruf von claude", () => {
     });
   });
 });
+
+describe("Subagents: Umgebung und --settings (Entscheidung 0049, Baustein B)", () => {
+  const base = { runId: RUN_ID, mcpServers: {} };
+  const count = (args: string[], flag: string) => args.filter((a) => a === flag).length;
+
+  it("buildEnv setzt die drei Variablen nur mit subagents", () => {
+    expect(Object.keys(buildEnv("tok", "/tmp/quine-claude-abc123"))).not.toContain("CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS");
+    const env = buildEnv("tok", "/tmp/quine-claude-abc123", { max: 3, bgWaitMs: 3_600_000 });
+    expect(env).toMatchObject({ CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: "3", CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: "1", CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: "600000" });
+  });
+
+  it("die Wartezeit wird auf die Restzeit begrenzt, nie negativ", () => {
+    expect(buildEnv("t", "/c", { max: 1, bgWaitMs: 90_000 }).CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS).toBe("90000");
+    expect(buildEnv("t", "/c", { max: 1, bgWaitMs: -5 }).CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS).toBe("0");
+  });
+
+  it("max: ganze Zahl 1–8", () => {
+    for (const ok of [1, 4, 8]) expect(buildEnv("t", "/c", { max: ok, bgWaitMs: 1000 }).CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS).toBe(String(ok));
+    for (const bad of [0, 9, 1.5, Number.NaN, -1]) expect(() => buildEnv("t", "/c", { max: bad, bgWaitMs: 1000 })).toThrow(ArgumentError);
+  });
+
+  it("--settings kommt genau einmal vor und enthält Hook und Skill-Einstellungen", () => {
+    const hooks = { hooks: { PreToolUse: [{ matcher: "Agent|Task" }] } };
+    const args = buildClaudeArgs(base, "x", { pluginDir: "/tmp/p", names: ["a"], settings: '{"disableBundledSkills":true}' }, undefined, hooks);
+    expect(count(args, "--settings")).toBe(1);
+    expect(JSON.parse(args[args.indexOf("--settings") + 1]!)).toEqual({ disableBundledSkills: true, ...hooks });
+    const disabled = buildClaudeArgs(base, "x", { disable: true }, undefined, hooks);
+    expect(count(disabled, "--settings")).toBe(1);
+    expect(disabled).toContain("--disable-slash-commands");
+    const only = buildClaudeArgs(base, "x", undefined, undefined, hooks);
+    expect(JSON.parse(only[only.indexOf("--settings") + 1]!)).toEqual(hooks);
+  });
+
+  it("Agent und Task stehen nie in --allowedTools", () => {
+    const args = buildClaudeArgs(base, "x", undefined, undefined, { hooks: {} });
+    const tools = args[args.indexOf("--allowedTools") + 1]!.split(",");
+    expect(tools).not.toContain("Agent");
+    expect(tools).not.toContain("Task");
+    expect(tools.some((t) => t.startsWith("Agent(") || t.startsWith("Task("))).toBe(false);
+  });
+});
