@@ -149,3 +149,34 @@ Classify a tool run as network/not-run only from stderr and exit code when stdou
 - Belege: E271, E272, E273, E275
 
 When resetting or restoring agent-touched files (e.g. .claude/agents), compare against the commit/state before the run, not the working tree or HEAD, so agent commits cannot slip into the PR; restore must also be correct when setup fails early. Test commit, abort and early-failure paths.
+
+### scope-filter-keeps-open-findings
+- Rollen: implementer, reviewer
+- Pfad: apps/server/src/**, apps/worker/src/**
+- Seit: 2026-12-18
+- Belege: E311, E312, E313, E337
+
+When filtering or downgrading review findings by diff scope (changedLines, follow-up rounds), count deleted, binary and quoted/non-ASCII paths as changed, and never downgrade a finding that matches one from the previous round; test each case.
+
+### claims-match-evidence
+- Rollen: implementer, reviewer
+- Seit: 2026-12-18
+- Belege: E306, E308, E316, E342, E347, E348
+
+If the task demands measured evidence (e.g. top-10 before/after table in the PR text), deliver real measurements; never state in commits or notes that something was done (fake timers, shared setup) unless the diff does it, and list deviations.
+
+### guards-fail-closed-untrusted-input
+- Rollen: implementer, reviewer
+- Pfad: plugins/agent-*/**
+- Seit: 2026-12-18
+- Belege: E302, E344, E345
+
+Security guards and hooks must fail closed on every error (missing node, unreadable script, timeout, crash) and must not trust agent-controlled content such as subagent messages or notification text; test failure and spoofing paths.
+
+### prompt-blocks-consistent
+- Rollen: implementer, reviewer
+- Pfad: apps/worker/src/prompts.ts
+- Seit: 2026-12-18
+- Belege: E314, E319, E326, E330
+
+When adding prompt blocks, check them against the other blocks of the same prompt (commitOrder, testsOrder, checks.mode, commit message style) for contradictions, apply them only in the intended mode, and test each mode's prompt.
