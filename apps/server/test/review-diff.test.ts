@@ -341,6 +341,27 @@ describe("POST /api/tasks/:id/merge", () => {
     for (const x of [imp, cr, moved]) expect(merges(x.r.h)).toHaveLength(0);
   });
 
+  it("Merge von Hand nach sauberer Übernahme (markReviewedUnchanged): kein review-invalid, Merge mit dem neuen Kopf", async () => {
+    const { r, t, pr } = await ready();
+    r.h.scm.checks![pr] = { headSha: SHA2, runs: [green(pr * 10 + 1)] };
+    expect(await r.h.quine.reviewAgent.markReviewedUnchanged(t.id, SHA2, SHA1)).toBe(true);
+    const reply = await r.as.maintainer("POST", `/api/tasks/${t.id}/merge`, { heads: { [t.projectId]: SHA2 } });
+    expect(reply.status).toBe(200);
+    expect(merges(r.h)).toHaveLength(1);
+    expect(merges(r.h)[0]).toMatchObject({ number: pr, opts: { expectedHeadSha: SHA2 } });
+  });
+
+  it("Merge von Hand: ein ungültiger Vorgänger wird nicht übernommen, kein Merge", async () => {
+    const { r, t, pr } = await ready();
+    await r.h.quine.reviewAgent.complete({ runId: "r-bad", taskId: t.id, commit: SHA1, result: { notice: "Datei fehlte" } });
+    r.h.scm.checks![pr] = { headSha: SHA2, runs: [green(pr * 10 + 1)] };
+    await r.h.quine.reviewAgent.markReviewedUnchanged(t.id, SHA2, SHA1);
+    const reply = await r.as.maintainer<{ error: { code: string; message: string } }>("POST", `/api/tasks/${t.id}/merge`, { heads: { [t.projectId]: SHA2 } });
+    expect(reply.status).toBe(409);
+    expect(reply.json.error.code).toBe("merge_blocked");
+    expect(merges(r.h)).toHaveLength(0);
+  });
+
   it("Tageslimit und merge.alwaysHuman gelten wie beim Auto-Merge", async () => {
     const { r, p, t, pr } = await ready();
     r.h.scm.files = { [pr]: ["docs/decisions/0030-x.md"] };
