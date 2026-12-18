@@ -562,6 +562,41 @@ Cloudflare Access kann den Hostnamen zusätzlich schützen: eine Access-Anwendun
 - **`list_inbox`:** Listet die `.md`-Dateien in `inbox/` im Standard-Branch eines Projekts oder liest eine (`file`). Dafür ruft der Server `git` auf (nur lesend, flacher Fetch ohne Blobs in einen dauerhaften, schlanken Spiegel je Projekt unter `QUINE_DATA_DIR/inbox-mirror/<projectId>`; die Remote-URL steht nie in dessen Git-Config, Zugangsdaten nur über die Umgebung aus dem SCM-Plugin; wechselt die Repo-URL oder ist der Spiegel beschädigt, wird er neu aufgebaut). `git` muss im Server-Image vorhanden sein und der Hoster erreichbar; sonst meldet das Werkzeug `inbox_unavailable`. Ein Gesamtzeitlimit von 20 s gilt über alle Schritte; die Fehlermeldung nennt Schritt und Limit (z. B. „Zeitlimit von 20 s im Schritt fetch überschritten“), das Server-Log die Dauer je Schritt (`ls-remote`, `fetch`, `ls-tree`, `blobs-check`, `blobs-fetch`, `cat-file`). Schlägt eine Aktualisierung fehl und gibt es einen älteren Stand, liefert das Werkzeug ihn mit `stale: true`, `ageSeconds` und einem Hinweis. Ergebnisse werden 60 s zwischengespeichert, Dateien über 100 kB werden nur mit Größe gelistet.
 - Die Anleitung für Cloudflare ist nicht auf dem Zielsystem erprobt (kein Zugang zu Cloudflare in der Entwicklungsumgebung).
 
+## 6j. Microsoft Teams: Eingang für das Bot Framework
+
+Teams liefert Nachrichten nur per HTTPS-POST an eine öffentlich erreichbare Adresse (Entscheidung 0042, Baustein D). Quine bietet dafür `POST /api/chat/teams/messages`. **Standard: aus.** Wie die Adresse nach außen kommt, entscheidest du; Quine richtet keine Weiterleitung ein und öffnet nichts selbst.
+
+1. **Bot in Azure registrieren** (Azure Bot, Single-Tenant): App-ID und Client-Secret als Secrets `TEAMS_APP_ID` und `TEAMS_APP_PASSWORD` ablegen; in `plugins.json` die `tenantId` des Plugins `chat-teams` setzen (leer: alles wird verworfen). Den Kanal „Microsoft Teams“ am Bot aktivieren und die Teams-App (Manifest) selbst hochladen; das macht Quine nicht.
+2. **Einstellungen:** `chat.teams.publicUrl` auf die öffentliche https-Adresse setzen (z. B. `https://quine.example.org`, ohne Pfad) und `chat.teams.inbound` einschalten. Der **Messaging-Endpunkt** in der Bot-Registrierung ist `<publicUrl>/api/chat/teams/messages`, also `https://quine.example.org/api/chat/teams/messages`. Dazu in einem Projekt `chat.enabled` und die Kanäle (`teams:<kennung>`) setzen.
+3. **Nur diese Route nach außen:** Setze `QUINE_CHAT_INBOUND_PORT` (z. B. `3004`; Adresse `QUINE_CHAT_INBOUND_HOST`, Standard wie `QUINE_HOST`). Dieser Port bedient nur den Teams-Eingang, alles andere ist dort 404. Er ist Standard aus.
+
+> **Wichtig:** Auf dem Hauptport (3001) ist die Route ebenfalls erreichbar. Ein Tunnel oder Proxy darf nie die ganze API (`/api`, `/worker`, `/events`) nach außen geben: Zeige auf den eigenen Port oder lasse im Proxy nur den Pfad `POST /api/chat/teams/messages` durch.
+
+**Beispiel Tunnel (Cloudflare Tunnel):** Öffentlicher Hostname `quine.example.org` → Dienst `http://server:3004` (der eigene Port, nie `:3001`). Tailscale Funnel funktioniert ebenso (`tailscale funnel 3004`).
+
+**Beispiel Reverse-Proxy (Caddy), der nur diesen Pfad durchlässt:**
+
+```
+quine.example.org {
+    @teams {
+        method POST
+        path /api/chat/teams/messages
+    }
+    handle @teams {
+        reverse_proxy 127.0.0.1:3004
+    }
+    handle {
+        respond 404
+    }
+}
+```
+
+Die `handle`-Blöcke sind nötig: Caddy ordnet `respond` vor `reverse_proxy`, ein einzelnes `respond 404` würde sonst auch den Teams-Pfad abfangen.
+
+Entsprechend nginx: `location = /api/chat/teams/messages { limit_except POST { deny all; } proxy_pass http://127.0.0.1:3004; }` und für alles andere `return 404;`. Setze `QUINE_TRUST_PROXY=1` nur hinter einem vertrauenswürdigen Proxy, damit die Ratenbegrenzung (300 Aufrufe je Minute und Client-Adresse) die echte Adresse sieht; sonst teilen sich alle Zustellungen ein Fenster.
+
+**Sicherheit:** Die Route hat keine Sitzung; die Anmeldung ist das Bearer-Token des Bot Frameworks, das das Plugin prüft (nur Kanal `msteams`, Endorsements, erlaubte `serviceUrl`, Mandant; fail closed). Der Körper ist auf 256 KiB begrenzt. Bei einem Fehler des Empfängers antwortet Quine 503; das Bot Framework stellt dann erneut zu. Die Anleitung ist ohne Netzzugang entstanden und nicht gegen echtes Teams erprobt.
+
 ## 7. Ausblick: HTTPS mit Caddy oder Traefik
 
 Für den Zugriff von außen (oder einfach mit HTTPS) kommt ein Reverse-Proxy davor. Zwei Varianten:
