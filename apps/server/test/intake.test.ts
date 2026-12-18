@@ -2555,7 +2555,8 @@ describe("Ticket-Annahme: Abgleich der Status-Labels", () => {
 const PAUSE = "quine:pause";
 
 describe("Pause per Label quine:pause: Web-Pause", () => {
-  // Eigener Block mit einem Server, der in beforeAll entsteht (Datenbank, Plugins, Projekt einmal).
+  // Ein Test mit Aufbau in beforeAll: nimmt den Aufbau aus der Testdauer, spart aber nichts (es gibt nur diesen Test im Block).
+  // Der Ausreißer von 30 s entstand unter Last des CI-Runners; ohne Last braucht der Test samt Aufbau etwa 0,2 s.
   let shared: Awaited<ReturnType<typeof setupShared>>;
   let h: Harness;
   let project: Project;
