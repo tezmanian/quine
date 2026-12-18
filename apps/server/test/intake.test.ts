@@ -2614,7 +2614,6 @@ describe("Pause per Label quine:pause", () => {
     expect(h.quine.taskPauses.isPaused(task.id)).toBe(false);
     expect(bodies(h).filter((b) => b.includes("darf nicht pausieren"))).toHaveLength(1);
   });
-
 });
 
 // ---- Plan-Kommentar nachholen, sichtbar machen ---------------------------------

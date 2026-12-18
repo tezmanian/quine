@@ -19,22 +19,24 @@ Top 10 der Gesamtsuite vorher (CI, main 05b107c):
 | 9 | `clarifications-auto.test.ts` | berechtigter Widerspruch `2: nein, …` … | 1,8 s |
 | 10 | `intake.test.ts` | Gegenprobe: ohne Auto-Freigabe oder bei Ablehnung … | 1,7 s |
 
-Nach dem PR gibt die CI nur Tests über 5 s aus (keine). Für den Vergleich vorher und nachher auf derselben Maschine wurden deshalb die zwölf Dateien gemessen, die oben stehen oder im PR geändert sind (`worker-assignment`, `clarifications`, `lifecycle`, `scheduler`, `inbox-reader`, `ticket-accounts`, `intake`, `clarifications-auto`, `chat`, `conflicts`, `mcp`, `roles`). Gemessen wurde in der Sandbox mit dem JSON-Reporter, vorher auf der Merge-Basis 8c77674 (482 Tests grün) und nachher auf 2af88c3 (485 Tests grün):
+Nach dem PR gibt die CI nur Tests über 5 s aus (keine). Für die Top 10 vorher und nachher wurde deshalb die ganze Suite gemessen:
 
-| Nr. | vorher (8c77674) | Dauer | nachher (2af88c3) | Dauer |
+Gesamtsuite `apps/server` in der Sandbox, JSON-Reporter, nacheinander auf derselben Maschine: vorher auf der Merge-Basis 8c77674 (3543 Tests grün), nachher auf fc18b22 (3546 Tests grün). Tests über 5 s: vorher 2, nachher 0.
+
+| Nr. | vorher (8c77674) | Dauer | nachher (fc18b22) | Dauer |
 | --- | --- | --- | --- | --- |
-| 1 | `worker-assignment` zwei zugewiesene Projekte … | 5,9 s | `lifecycle` Limit-Pause nach dem Neustart | 2,3 s |
-| 2 | `worker-assignment` fälliger Job … falscher Worker | 5,9 s | `scheduler` Build: Lauf limit-paused | 2,3 s |
-| 3 | `lifecycle` Limit-Pause nach dem Neustart | 2,4 s | `inbox-reader` Zeitlimit mit altem Stand | 2,2 s |
-| 4 | `scheduler` Build: Lauf limit-paused | 2,3 s | `inbox-reader` Gesamtzeitlimit über alle Schritte | 1,7 s |
-| 5 | `inbox-reader` Zeitlimit mit altem Stand | 2,2 s | `lifecycle` Herzschlag: fremde oder verlorene Sperre | 1,3 s |
-| 6 | `roles` genau die Tabelle gilt | 1,8 s | `lifecycle` Herzschlag-Endpunkt | 1,0 s |
-| 7 | `intake` höchstens 50 listBlockers-Aufrufe | 1,7 s | `intake` höchstens 50 listBlockers-Aufrufe | 1,0 s |
-| 8 | `inbox-reader` Gesamtzeitlimit über alle Schritte | 1,6 s | `intake` legt je Issue genau eine Aufgabe an | 1,0 s |
-| 9 | `lifecycle` Herzschlag: fremde oder verlorene Sperre | 1,3 s | `worker-assignment` erlaubter Worker bekommt den Job | 0,9 s |
-| 10 | `mcp` das Fenster ist konfigurierbar | 1,3 s | `ticket-accounts` Maintainer mit Konto darf freigeben | 0,8 s |
+| 1 | `worker-assignment` fälliger Job wird für den falschen Worker ohne Versuch zurückgestel … | 5,9 s | `startup` legt den Datenordner an und öffnet <QUINE_DATA_DIR>/quine.db; Daten … | 2,8 s |
+| 2 | `worker-assignment` zwei zugewiesene Projekte mit fälligen Wiederholungs-Jobs: jeder Wo … | 5,9 s | `lifecycle` Limit-Pause nach dem Neustart: Lauf pausiert, alter Job geschlossen … | 2,4 s |
+| 3 | `lifecycle` Limit-Pause nach dem Neustart: Lauf pausiert, alter Job geschlossen … | 2,4 s | `inbox-reader` Zeitlimit mit altem Stand: stale mit Schritt in der Meldung | 2,3 s |
+| 4 | `scheduler` Build: Lauf limit-paused, Aufgabe zurück nach queued, neuer Job mit … | 2,2 s | `scheduler` Build: Lauf limit-paused, Aufgabe zurück nach queued, neuer Job mit … | 2,2 s |
+| 5 | `inbox-reader` Zeitlimit mit altem Stand: stale mit Schritt in der Meldung | 2,2 s | `import-upload` eine große Datei geht durch (keine globale Body-Grenze): 12 MB Lauf … | 1,9 s |
+| 6 | `roles` viewer, member, maintainer, admin: genau die Tabelle gilt; abgewies … | 1,8 s | `project-repos` API: GET/PUT /projects/:id/repos, Fehler 400 mit Problemen, 404 | 1,7 s |
+| 7 | `project-roles` nach oben: ein viewer wird in einem Projekt maintainer (Plan freige … | 1,7 s | `inbox-reader` Gesamtzeitlimit über alle Schritte greift, Meldung nennt Schritt un … | 1,7 s |
+| 8 | `inbox-reader` Gesamtzeitlimit über alle Schritte greift, Meldung nennt Schritt un … | 1,7 s | `settings-prompts` hält die letzten 200 Einträge | 1,6 s |
+| 9 | `import-upload` eine große Datei geht durch (keine globale Body-Grenze): 12 MB Lauf … | 1,6 s | `plan-check` ungültige Form wird mit 400 abgelehnt (unbekanntes Feld, falscher S … | 1,5 s |
+| 10 | `startup` legt den Datenordner an und öffnet <QUINE_DATA_DIR>/quine.db; Daten … | 1,6 s | `evidence-api` Notiz anlegen, lesen, listen, löschen (Löschmarker), Audit nennt Ar … | 1,4 s |
 
-Die vier gemeldeten Ausreißer, gleiche Messung:
+Die vier gemeldeten Ausreißer (Sandbox: Messung von zwölf Dateien auf 8c77674 bzw. 2af88c3):
 
 | Test | CI 17.12. (Ausreißer) | vorher, Sandbox | nachher, Sandbox |
 | --- | --- | --- | --- |
@@ -57,6 +59,6 @@ Dateidauer in der Sandbox: `worker-assignment.test.ts` 14,2 s → 3,4 s, `intake
 - Aufbau des Test-Servers (`setup()`) unter Last des CI-Runners: Ursache der intake-Ausreißer (23 s, 30 s), lokal 0,2 s. Nicht reproduziert und nicht behoben; ein eigenes Ticket, falls die Ausreißer wiederkommen.
 
 - Viele Testdateien heben das Limit per `vi.setConfig({ testTimeout: 30_000 … 120_000 })` an (z. B. `auth-local.test.ts` 120 s, 60 s in rund 40 Dateien).
-- `import-upload.test.ts` (3,3 s), `startup.test.ts` (3,4 s), `learning-api.test.ts` (3,3 s), `app-quality.test.ts` (3 s) liegen zwischen 3 und 4 s.
+- `startup.test.ts`, `import-upload.test.ts` und `learning-api.test.ts` lagen in früheren Messungen unter Last bei 3 bis 3,4 s; in der Messung der ganzen Suite ohne Last bei höchstens 2,8 s (siehe Tabelle).
 - Echte `sleep`/`setTimeout`-Wartezeiten (< 1 s) in `pause.test.ts`, `schedule-hours.test.ts`, `pull-requests.test.ts`, `events.test.ts`, `analyzer-api.test.ts`.
 - `intake.test.ts`: `sleep(5)` als Zeitabstand für Zeitstempel (nicht laufzeitabhängig).
