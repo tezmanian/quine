@@ -479,6 +479,10 @@
         "auto": "Automatic (fix small things, otherwise new plan)"
       }
     },
+    "review_deltaAfterMerge": {
+      "label": "Delta review after merge of main",
+      "description": "On: after a merge of main or a conflict run, the pull request’s own diff (change against the merge base) decides, not the file list: if it is unchanged (same changes, only moved), there is no review and the last result applies with a note. If the diff changed only in files that main also changed (conflict spots), a delta review checks only those spots for whether the resolution keeps both sides; result and open findings of the last full review stay valid, and auto-merge counts the delta review only together with it. If the own code changed beyond that, a full review runs. Needs an SCM plugin that delivers patches (getPullRequestDiff); without patches, with a truncated diff, on errors and for PR groups the previous behavior applies. Off (default): no review only if the merge touches no file of the PR."
+    },
     "review_followUps": {
       "label": "Open review findings as a follow-up ticket",
       "description": "After the merge, Quine collects the open findings of the last review (important ones and minor ones outside the plan) and writes them as an “Open findings” section into the ticket. Off (default): nothing. Suggest: Quine keeps a draft that authorized users can create as a ticket with one click, or dismiss, in the web UI. Create: Quine creates the ticket right away, with the label quine:vorschlag, never with quine (so nothing starts automatically). Create needs a tracker that can create tickets; otherwise it stays a suggestion. At most one follow-up ticket per task.",

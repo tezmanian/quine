@@ -1798,6 +1798,16 @@ export const REGISTRY: readonly SettingDef[] = [
     section: "review",
     messages: { choice: "review.changes muss replan, fix oder auto sein" },
   }),
+  boolSetting({
+    key: "review.deltaAfterMerge",
+    scope: "project",
+    default: false,
+    label: "Delta-Review nach Merge von main",
+    description:
+      "An: Nach einem Merge von main oder einem Konfliktlauf entscheidet der eigene Diff des Pull Requests (Änderung gegen den Merge-Base), nicht die Dateiliste: Ist er unverändert (gleiche Änderungen, nur verschoben), gibt es kein Review und das letzte Ergebnis gilt mit Vermerk. Hat sich der Diff nur in Dateien geändert, die auch main geändert hat (Konfliktstellen), prüft ein Delta-Review nur diese Stellen darauf, ob die Auflösung beide Seiten erhält; Ergebnis und offene Befunde des letzten vollen Reviews bleiben gültig, der Auto-Merge zählt das Delta-Review nur zusammen mit diesem. Ist der eigene Code darüber hinaus geändert, läuft ein volles Review. Braucht ein SCM-Plugin, das Patches liefert (getPullRequestDiff); ohne Patches, bei gekürztem Diff, bei Fehlern und bei PR-Gruppen gilt das bisherige Verhalten. Aus (Standard): kein Review nur, wenn der Merge keine Datei des PR berührt.",
+    section: "review",
+    messages: { bool: "review.deltaAfterMerge muss true oder false sein" },
+  }),
   choiceSetting({
     key: "review.followUps",
     scope: "project",

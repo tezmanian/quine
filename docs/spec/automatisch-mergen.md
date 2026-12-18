@@ -3,7 +3,7 @@
 Mit `merge.auto` (je Projekt, Standard **aus**) mergt Quine den PR einer Aufgabe in `in-review` selbst. Bei jeder Abfrage eines offenen PR (nach Review, CI und Konflikten) prüft der Server der Reihe nach, ob **alles** zutrifft; die erste fehlende Voraussetzung ist der **Grund**, der auf der Aufgabenseite steht („Wird (noch) nicht automatisch gemergt: …“):
 
 1. Das Projekt ist nicht pausiert, `review.agent` ist nicht `off` (ohne Review-Agent gibt es keinen Auto-Merge), `merge.maxPerDay` ist nicht 0, der PR ist mergebar (`mergeable === true`; unbekannt = warten).
-2. Der Review-Agent hat **genau diesen Kopf-Commit** geprüft und keinen wichtigen Befund gemeldet (ein Review ohne gültiges Ergebnis zählt nicht; geringe Befunde hindern nicht).
+2. Der Review-Agent hat **genau diesen Kopf-Commit** geprüft und keinen wichtigen Befund gemeldet (ein Review ohne gültiges Ergebnis zählt nicht; geringe Befunde hindern nicht; ein Delta-Review nach Merge von main, `review.deltaAfterMerge`, zählt nur zusammen mit einem gültigen Ergebnis für seinen Basis-Kopf, dessen offene wichtige Befunde mitzählen).
 3. Alle CI-Läufe zum Kopf (je Lauf-Name der neueste) sind abgeschlossen und `success`, `skipped` oder `neutral`. Gibt es keine Läufe, wartet Quine.
 4. Es gibt keinen beschlossenen, noch nicht erledigten Nachbesserungs-Auftrag, keinen unerledigten `/quine`-Auftrag und keinen offenen Änderungswunsch (das jeweils letzte entscheidende Review einer Person ist „Changes requested“).
 5. Keine geänderte Datei (bei Umbenennung auch der alte Pfad) passt auf `merge.alwaysHuman`; bei 3000 oder mehr Dateien (das SDK liefert nicht mehr; die Liste kann abgeschnitten sein) gibt es nie einen Auto-Merge.

@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { Logger } from "@quine/plugin-sdk";
-import { ReviewAgent, classifyFindings, commentText, gateText, type Finding } from "../src/review-agent.js";
+import { ReviewAgent, classifyFindings, commentText, gateText, isInvalidReview, type Finding } from "../src/review-agent.js";
 import { silentLogger } from "../src/log.js";
 import { pushResult, setup, tempDir, type Harness, type SetupOptions } from "./helpers.js";
 
@@ -1141,6 +1141,102 @@ describe("Review-Agent: offene Befunde (fix.reviewFirst)", () => {
     const notes = marked(h, "fix").filter((b) => b.includes("Bitte ansehen"));
     expect(notes).toHaveLength(1);
     expect(notes[0]).not.toContain("keinem Lauf");
+  });
+});
+
+describe("Review-Agent: Delta-Review (review.deltaAfterMerge)", () => {
+  const changes = [{ file: "src/a.ts", patch: "@@ -1 +1 @@\n-a\n+b" }];
+  const SHA_B = COMMIT("b");
+
+  it("noteDeltaHead: nur mit gültigem Ergebnis für den Basis-Kopf; sonst false (dann volles Review)", async () => {
+    const h = await setup();
+    const { t } = await inReview(h, "advise", COMMIT("a"));
+    const agent = (h.quine as unknown as { reviewAgent: ReviewAgent }).reviewAgent;
+    expect(await agent.noteDeltaHead(t.id, SHA_B, COMMIT("a"), changes)).toBe(false); // noch kein Ergebnis
+    await finishReview(h, (await claimReview(h))!, { findings: [] });
+    expect(await agent.noteDeltaHead(t.id, SHA_B, COMMIT("c"), changes)).toBe(false); // Basis ungeprüft
+    expect(await agent.noteDeltaHead(t.id, SHA_B, COMMIT("a"), changes)).toBe(true);
+    expect(await agent.noteDeltaHead(t.id, SHA_B, COMMIT("a"), changes)).toBe(false); // einmal je Kopf
+    expect(await agent.deltaFor(t.id, SHA_B)).toEqual({ base: COMMIT("a"), changes });
+    expect(await agent.deltaFor(t.id, COMMIT("c"))).toBeUndefined();
+  });
+
+  it("Job: der Claim trägt den Delta-Auftrag; Ergebnis mit mode delta, Kommentar „Delta-Review“, Befunde der Basis bleiben offen", async () => {
+    const h = await setup();
+    const { t } = await inReview(h, "advise", COMMIT("a"));
+    await finishReview(h, (await claimReview(h))!, { findings: [important({ reason: "Basis-Befund" })] });
+    const agent = h.quine.reviewAgent;
+    await agent.noteDeltaHead(t.id, SHA_B, COMMIT("a"), changes);
+    const claim = await claimReview(h);
+    expect(claim?.review).toMatchObject({ headSha: SHA_B, delta: { base: COMMIT("a"), changes } });
+    expect(await agent.deltaFor(t.id, SHA_B)).toBeUndefined(); // vergeben
+    const done = await finishReview(h, claim!, { findings: [minor({ reason: "Delta-Befund" })] });
+    expect(done.status).toBe(200);
+    const stored = await agent.resultOf(claim!.run.id);
+    expect(stored).toMatchObject({ mode: "delta", baseCommit: COMMIT("a"), commit: SHA_B });
+    expect(stored?.findings.map((f) => f.reason)).toEqual(["Delta-Befund"]); // gespeichert wird nur das eigene Ergebnis
+    const effective = await agent.reviewFor(t.id, SHA_B);
+    expect(effective?.findings.map((f) => f.reason).sort()).toEqual(["Basis-Befund", "Delta-Befund"]);
+    expect((await agent.latestFor(t.id))?.findings).toHaveLength(2);
+    const text = comments(h).at(-1) ?? "";
+    expect(text).toContain("Delta-Review des Agenten");
+    expect(text).toContain("Delta-Befund");
+    expect(text).not.toContain("Basis-Befund");
+  });
+
+  it("commentText mit Basis nennt das Delta-Review", () => {
+    expect(commentText(COMMIT("b"), { findings: [] }, false, COMMIT("a"))).toContain("Delta-Review des Agenten");
+    expect(commentText(COMMIT("b"), { findings: [] })).toContain("Review des Agenten (Commit");
+  });
+
+  it("gescheiterter Delta-Job (Worker-Fehler): volles Review wird vorgemerkt", async () => {
+    const h = await setup();
+    const { t } = await inReview(h, "advise", COMMIT("a"));
+    await finishReview(h, (await claimReview(h))!, { findings: [] });
+    await h.quine.reviewAgent.noteDeltaHead(t.id, SHA_B, COMMIT("a"), changes);
+    const claim = await claimReview(h);
+    const r = await h.worker(`/jobs/${claim!.job.id}/fail`, { lockToken: claim!.job.lockToken, error: "Agent abgestürzt", retry: false });
+    expect(r.status).toBe(200);
+    expect(await h.quine.reviewAgent.pendingCommit(t.id)).toBe(SHA_B);
+    const again = await claimReview(h);
+    expect(again?.review).toMatchObject({ headSha: SHA_B });
+    expect(again?.review?.delta).toBeUndefined();
+  });
+});
+
+describe("Review-Agent: Übernahme gilt als gültiges Review (markReviewedUnchanged)", () => {
+  const changes = [{ file: "src/a.ts", patch: "@@ -1 +1 @@\n-a\n+b" }];
+
+  it("saubere Übernahme (Vermerk, keine Befunde) ist gültig; ein Konflikt-Merge danach wird zum Delta-Review", async () => {
+    const h = await setup();
+    const { t } = await inReview(h, "advise", COMMIT("a"));
+    await finishReview(h, (await claimReview(h))!, { findings: [] });
+    const agent = h.quine.reviewAgent;
+    expect(await agent.markReviewedUnchanged(t.id, COMMIT("b"), COMMIT("a"))).toBe(true);
+    const taken = await agent.reviewFor(t.id, COMMIT("b"));
+    expect(taken?.notice).toBeDefined();
+    expect(taken?.findings).toHaveLength(0);
+    expect(taken && isInvalidReview(taken)).toBe(false);
+    expect(await agent.noteDeltaHead(t.id, COMMIT("c"), COMMIT("b"), changes)).toBe(true);
+    expect((await agent.deltaFor(t.id, COMMIT("c")))?.base).toBe(COMMIT("b"));
+  });
+
+  it("ein echtes ungültiges Review (Hinweis ohne Befunde) bleibt ungültig und wird nicht übernommen", async () => {
+    const h = await setup();
+    const { t } = await inReview(h, "advise", COMMIT("a"));
+    await finishReview(h, (await claimReview(h))!, { findings: [], notice: "Datei fehlte" });
+    const agent = h.quine.reviewAgent;
+    const own = await agent.reviewFor(t.id, COMMIT("a"));
+    expect(own && isInvalidReview(own)).toBe(true);
+    expect(await agent.noteDeltaHead(t.id, COMMIT("b"), COMMIT("a"), changes)).toBe(false);
+    await agent.markReviewedUnchanged(t.id, COMMIT("b"), COMMIT("a"));
+    expect(await agent.reviewFor(t.id, COMMIT("b"))).toBeUndefined();
+  });
+
+  it("isInvalidReview: Hinweis ohne Befunde ungültig, mit Befunden oder als Übernahme gültig", () => {
+    expect(isInvalidReview({ notice: "x", findings: [] })).toBe(true);
+    expect(isInvalidReview({ notice: "x", findings: [], adopted: true })).toBe(false);
+    expect(isInvalidReview({ findings: [] })).toBe(false);
   });
 });
 

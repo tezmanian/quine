@@ -1221,7 +1221,7 @@ export interface ChangesRepo {
   files: ChangesFile[];
   general: ChangesFinding[];
   checks: ChangesCheck[];
-  review: { commit: string; at: string; notice?: string; stale: boolean } | null;
+  review: { commit: string; at: string; notice?: string; mode?: "delta"; stale: boolean } | null;
 }
 
 export interface ChangesView {

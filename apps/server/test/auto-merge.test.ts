@@ -1,8 +1,9 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { CheckRun } from "@quine/plugin-sdk";
 import { AutoMerge, openChangeRequests } from "../src/auto-merge.js";
+import { ReviewAgent } from "../src/review-agent.js";
 import { QualityStore } from "../src/quality-store.js";
 import { SYSTEM_CREATED_BY } from "../src/learning-system.js";
 import { silentLogger } from "../src/log.js";
@@ -738,5 +739,139 @@ describe("Rote CI auf main: einmal neu starten (merge.rerunOnRed)", () => {
     await poll(c.h);
     expect(await c.h.quine.autoMerge.mergeOf(c.t.id)).toMatchObject({ status: "timeout" });
     expect(await paused(c.h, c.p.id)).toBe(false);
+  });
+});
+
+describe("Delta-Review (review.deltaAfterMerge) und Auto-Merge", () => {
+  const changes = [{ file: "src/a.ts", patch: "@@ -1 +1 @@\n-a\n+b" }];
+  /** Neuer Kopf SHA2 (Merge von main): CI grün, Delta-Review vorgemerkt und vergeben */
+  async function delta(over: Record<string, unknown> = {}) {
+    const c = await ready(over);
+    c.h.scm.checks![c.pr] = { headSha: SHA2, runs: [green(77)] };
+    return c;
+  }
+  const startDelta = async (c: Awaited<ReturnType<typeof ready>>) => {
+    expect(await c.h.quine.reviewAgent.noteDeltaHead(c.t.id, SHA2, SHA1, changes)).toBe(true);
+    await c.h.quine.reviewAgent.begin(c.t.id, SHA2);
+  };
+
+  it("Delta-Review ohne Befunde zählt zusammen mit dem gültigen vollen Review: Merge", async () => {
+    const c = await delta();
+    await startDelta(c);
+    await poll(c.h);
+    expect(await blocker(c.h, c.t.id)).toBe("review-missing"); // läuft noch
+    expect(merges(c.h)).toHaveLength(0);
+    await c.h.quine.reviewAgent.complete({ runId: "rd", taskId: c.t.id, commit: SHA2, result: { findings: [] } });
+    await poll(c.h);
+    expect(merges(c.h)).toHaveLength(1);
+    expect(merges(c.h)[0]).toMatchObject({ opts: { expectedHeadSha: SHA2 } });
+  });
+
+  it("offener wichtiger Befund des vollen Reviews blockiert auch mit sauberem Delta-Review", async () => {
+    const c = await delta();
+    await c.h.quine.reviewAgent.complete({ runId: "r-imp", taskId: c.t.id, commit: SHA1, result: { findings: [{ severity: "important", file: "a.ts", reason: "kaputt" }] } });
+    await startDelta(c);
+    await c.h.quine.reviewAgent.complete({ runId: "rd", taskId: c.t.id, commit: SHA2, result: { findings: [] } });
+    await poll(c.h);
+    expect(merges(c.h)).toHaveLength(0);
+    expect(await blocker(c.h, c.t.id)).toBe("review-findings");
+  });
+
+  it("wichtiger Befund des Delta-Reviews blockiert", async () => {
+    const c = await delta();
+    await startDelta(c);
+    await c.h.quine.reviewAgent.complete({ runId: "rd", taskId: c.t.id, commit: SHA2, result: { findings: [{ severity: "important", file: "src/a.ts", reason: "Seite von main verloren" }] } });
+    await poll(c.h);
+    expect(await blocker(c.h, c.t.id)).toBe("review-findings");
+    expect(merges(c.h)).toHaveLength(0);
+  });
+
+  it("ohne gültiges volles Review gilt der Kopf als ungeprüft: Delta-Ergebnis wird verworfen, volles Review vorgemerkt (kein Hängen)", async () => {
+    const c = await delta();
+    await startDelta(c);
+    // das volle Review des Basis-Kopfs wird ungültig (z. B. aus dem Zustand entfernt)
+    const file = join(c.h.dataDir, "review-agent.json");
+    const state = JSON.parse(readFileSync(file, "utf8")) as { results: Record<string, { commit: string }> };
+    for (const [k, v] of Object.entries(state.results)) if (v.commit === SHA1) delete state.results[k];
+    writeFileSync(file, JSON.stringify(state));
+    const fresh = new ReviewAgent((c.h.quine.reviewAgent as unknown as { deps: ConstructorParameters<typeof ReviewAgent>[0] }).deps);
+    expect(await fresh.reviewFor(c.t.id, SHA2)).toBeUndefined();
+    await fresh.complete({ runId: "rd", taskId: c.t.id, commit: SHA2, result: { findings: [] } });
+    expect(await fresh.reviewFor(c.t.id, SHA2)).toBeUndefined();
+    expect(await fresh.pendingCommit(c.t.id)).toBe(SHA2);
+  });
+
+  it("ungültiges Delta-Ergebnis oder gescheiterter Job: Rückfall auf volles Review", async () => {
+    const c = await delta();
+    await startDelta(c);
+    await c.h.quine.reviewAgent.complete({ runId: "rd", taskId: c.t.id, commit: SHA2, result: { notice: "Datei fehlte" } });
+    expect(await c.h.quine.reviewAgent.pendingCommit(c.t.id)).toBe(SHA2);
+    expect(await c.h.quine.reviewAgent.deltaFor(c.t.id, SHA2)).toBeUndefined(); // das zweite Review ist voll
+    await poll(c.h);
+    expect(await blocker(c.h, c.t.id)).toBe("review-missing");
+    const d = await delta();
+    await startDelta(d);
+    await d.h.quine.reviewAgent.deltaFailed(d.t.id, SHA2);
+    expect(await d.h.quine.reviewAgent.pendingCommit(d.t.id)).toBe(SHA2);
+    await d.h.quine.reviewAgent.begin(d.t.id, SHA2);
+    await d.h.quine.reviewAgent.complete({ runId: "rf", taskId: d.t.id, commit: SHA2, result: { findings: [] } });
+    await poll(d.h);
+    expect(merges(d.h)).toHaveLength(1);
+  });
+
+  it("ein Delta-Review auf einem Delta-Review: die Kette löst sich auf, Befunde der Basis bleiben", async () => {
+    const c = await delta();
+    await startDelta(c);
+    await c.h.quine.reviewAgent.complete({ runId: "rd", taskId: c.t.id, commit: SHA2, result: { findings: [{ severity: "minor", file: "src/a.ts", reason: "Hinweis" }] } });
+    const SHA3 = "3".repeat(40);
+    expect(await c.h.quine.reviewAgent.noteDeltaHead(c.t.id, SHA3, SHA2, changes)).toBe(true);
+    await c.h.quine.reviewAgent.begin(c.t.id, SHA3);
+    await c.h.quine.reviewAgent.complete({ runId: "rd2", taskId: c.t.id, commit: SHA3, result: { findings: [] } });
+    const merged = await c.h.quine.reviewAgent.reviewFor(c.t.id, SHA3);
+    expect(merged).toMatchObject({ mode: "delta", baseCommit: SHA2 });
+    expect(merged?.findings.map((f) => f.reason)).toEqual(["Hinweis"]);
+  });
+
+  it("markReviewedUnchanged nach einem Delta-Review übernimmt ein eigenständiges Ergebnis", async () => {
+    const c = await delta();
+    await startDelta(c);
+    await c.h.quine.reviewAgent.complete({ runId: "rd", taskId: c.t.id, commit: SHA2, result: { findings: [] } });
+    const SHA3 = "3".repeat(40);
+    expect(await c.h.quine.reviewAgent.markReviewedUnchanged(c.t.id, SHA3, SHA2)).toBe(true);
+    const taken = await c.h.quine.reviewAgent.reviewFor(c.t.id, SHA3);
+    expect(taken?.mode).toBeUndefined();
+    expect(taken?.notice).toContain("Ergebnis übernommen");
+  });
+});
+
+describe("Übernahme ohne Änderung (markReviewedUnchanged) und Auto-Merge", () => {
+  it("saubere Übernahme nach konfliktfreiem Merge von main gilt als gültiges Review: kein review-invalid, Merge", async () => {
+    const c = await ready();
+    c.h.scm.checks![c.pr] = { headSha: SHA2, runs: [green(77)] };
+    expect(await c.h.quine.reviewAgent.markReviewedUnchanged(c.t.id, SHA2, SHA1)).toBe(true);
+    await poll(c.h);
+    expect(await blocker(c.h, c.t.id)).toBeUndefined();
+    expect(merges(c.h)).toHaveLength(1);
+    expect(merges(c.h)[0]).toMatchObject({ opts: { expectedHeadSha: SHA2 } });
+  });
+
+  it("Übernahme mit offenem wichtigem Befund blockiert weiter mit review-findings", async () => {
+    const c = await ready();
+    await c.h.quine.reviewAgent.complete({ runId: "r-imp", taskId: c.t.id, commit: SHA1, result: { findings: [{ severity: "important", file: "a.ts", reason: "kaputt" }] } });
+    c.h.scm.checks![c.pr] = { headSha: SHA2, runs: [green(77)] };
+    await c.h.quine.reviewAgent.markReviewedUnchanged(c.t.id, SHA2, SHA1);
+    await poll(c.h);
+    expect(await blocker(c.h, c.t.id)).toBe("review-findings");
+    expect(merges(c.h)).toHaveLength(0);
+  });
+
+  it("ein echtes ungültiges Review wird nicht übernommen: weiterhin ungeprüft/ungültig, kein Merge", async () => {
+    const c = await ready();
+    await c.h.quine.reviewAgent.complete({ runId: "r-bad", taskId: c.t.id, commit: SHA1, result: { notice: "Datei fehlte" } });
+    c.h.scm.checks![c.pr] = { headSha: SHA2, runs: [green(77)] };
+    await c.h.quine.reviewAgent.markReviewedUnchanged(c.t.id, SHA2, SHA1);
+    expect(await c.h.quine.reviewAgent.reviewFor(c.t.id, SHA2)).toBeUndefined();
+    await poll(c.h);
+    expect(merges(c.h)).toHaveLength(0);
   });
 });

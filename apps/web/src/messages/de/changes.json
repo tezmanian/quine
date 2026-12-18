@@ -32,6 +32,7 @@
     "truncated_one": "Der Diff ist gekürzt ({count} Datei fehlt, große Dateien sind abgeschnitten). Die Prüfung ist hier unvollständig.",
     "truncated_other": "Der Diff ist gekürzt ({count} Dateien fehlen, große Dateien sind abgeschnitten). Die Prüfung ist hier unvollständig.",
     "reviewStale": "Das Review des Agenten gehört zum Commit {commit}, nicht zum aktuellen Kopf. Seine Befunde stehen deshalb nicht an der Zeile.",
+    "reviewDelta": "Delta-Review nach einem Merge von main: Der Review-Agent hat nur die geänderten Stellen geprüft. Die Befunde des letzten vollen Reviews gelten weiter und sind hier mit aufgeführt.",
     "noReview": "Der Review-Agent hat diese Änderungen noch nicht geprüft.",
     "actions": "Aktionen",
     "requestLabel": "Änderungen anfordern",

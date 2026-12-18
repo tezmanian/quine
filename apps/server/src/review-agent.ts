@@ -1,3 +1,4 @@
+import { fetchOwnDiff, type DeltaChange, type HunkMap } from "./review-delta.js";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { z } from "zod";
@@ -116,10 +117,15 @@ const storedResultSchema = z.object({
   /** Prüfliste; fehlt in älteren Dateien und Exporten */
   checked: z.array(checkedSchema).optional(),
   notice: z.string().optional(),
+  /** Übernahme des Ergebnisses eines früheren Kopfs ohne Änderung am PR (`markReviewedUnchanged`): der Vermerk macht sie nicht ungültig */
+  adopted: z.literal(true).optional(),
   /** Dieses Ergebnis löste eine Nachbesserung aus: Runde `round` von `of` (`review.agent` = `fix`) */
   fix: z.object({ round: z.number().int().min(1), of: z.number().int().min(1) }).optional(),
   /** PR-Gruppe (Entscheidung 0039, Baustein B): die Köpfe aller Repos, die dieses gemeinsame Review gesehen hat; es gilt für jeden von ihnen */
   members: z.array(z.object({ repoId: z.string(), headSha: z.string() })).optional(),
+  /** `delta`: Delta-Review nach Merge von main (`review.deltaAfterMerge`): prüft nur die geänderten Stellen, gilt zusammen mit dem Review von `baseCommit` */
+  mode: z.literal("delta").optional(),
+  baseCommit: z.string().optional(),
 });
 export type StoredReview = z.infer<typeof storedResultSchema>;
 
@@ -137,6 +143,12 @@ const taskStateSchema = z.object({
   addressed: z.array(z.string()).default([]),
   /** Dateien des PR (inklusive später gelöschter oder zurückgenommener) beim zuletzt geprüften Commit; fehlt in älteren Dateien */
   prFiles: z.array(z.string()).optional(),
+  /** Hashes der Hunks des eigenen PR-Diffs je Datei beim Commit `commit` (Vergleichsbasis für `review.deltaAfterMerge`); fehlt in älteren Zuständen und ohne Patches */
+  prHunks: z.object({ commit: z.string(), files: z.record(z.array(z.string())), mainHead: z.string().optional() }).optional(),
+  /** Vorgemerkter Delta-Review: der Kopf, der zuletzt voll bzw. als Delta geprüfte Kopf davor und die geänderten Stellen */
+  pendingDelta: z.object({ commit: z.string(), base: z.string(), changes: z.array(z.object({ file: z.string(), patch: z.string() })) }).optional(),
+  /** Köpfe, deren laufendes Review ein Delta-Review ist (Kopf → Basis); wird mit dem Ergebnis geräumt */
+  deltas: z.record(z.string()).default({}),
   /** Plan-Abgleich des Builds je Kopf-Commit (entschärft; `build.planCheck`), höchstens die letzten 5; fehlt in älteren Dateien */
   planChecks: z.record(planCheckViewSchema).default({}),
   /** Zeitpunkt, an dem `pending` vorgemerkt wurde (`review.waitForCi`); fehlt in älteren Dateien (dann nicht gesperrt) */
@@ -157,6 +169,7 @@ export type ReviewMode = "off" | "advise" | "gate" | "fix";
 const MODE_DEF = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "review.agent" && e.type === "choice");
 const ROUNDS_DEF = REGISTRY.find((e): e is IntSettingDef => e.key === "review.fixRounds" && e.type === "int");
 const CHANGES_DEF = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "review.changes" && e.type === "choice");
+const DELTA_DEF = REGISTRY.find((e): e is BoolSettingDef => e.key === "review.deltaAfterMerge" && e.type === "bool");
 const FOLLOW_UP_SCOPE_DEF = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "review.followUpScope" && e.type === "choice");
 const MAX_RUNS_DEF = REGISTRY.find((e): e is IntSettingDef => e.key === "fix.maxRuns" && e.type === "int");
 const WAIT_MODE_DEF = REGISTRY.find((e): e is ChoiceSettingDef => e.key === "review.waitForCi" && e.type === "choice");
@@ -190,10 +203,30 @@ export const findingKey = (f: Pick<Finding, "file" | "reason">): string => `${f.
 /** CI-Daten für den Reviewer: höchstens so viele Läufe, Namen höchstens so lang */
 const MAX_CI_RUNS = 40;
 const MAX_CI_NAME = 100;
+/** Delta-Auftrag eines review-Jobs: der Basis-Kopf und die geänderten Stellen (fremder Text, der Worker entschärft ihn) */
+export interface ReviewDelta {
+  base: string;
+  changes: DeltaChange[];
+}
+/** Höchstzahl gemerkter Delta-Köpfe je Aufgabe */
+const MAX_DELTAS = 10;
 export interface ReviewCi {
   runs: { name: string; status: "queued" | "in_progress" | "completed"; conclusion?: string }[];
   /** `review.waitForCi`: Die Wartezeit ist abgelaufen, die CI war beim Start des Reviews nicht fertig (bzw. nicht grün) */
   notFinished?: boolean;
+}
+/** Höchstlänge einer Kette von Delta-Reviews (Schutz gegen Zyklen im Zustand) */
+const MAX_DELTA_CHAIN = 10;
+/** Ein Ergebnis ohne die Felder des Delta-Reviews (für die Übernahme als eigenständiges Ergebnis) */
+function withoutDelta(stored: StoredReview): StoredReview {
+  const { mode: _mode, baseCommit: _base, ...rest } = stored;
+  void _mode;
+  void _base;
+  return rest;
+}
+/** Ein ungültiges Review: Hinweis ohne Befunde, und keine Übernahme eines gültigen Ergebnisses (`adopted`). */
+export function isInvalidReview(r: Pick<StoredReview, "notice" | "findings" | "adopted">): boolean {
+  return r.notice !== undefined && r.findings.length === 0 && r.adopted !== true;
 }
 const COMMIT_RE = /^[0-9a-f]{40,64}$/;
 
@@ -305,8 +338,11 @@ export function enforceFollowUpScope(findings: readonly Finding[], changedLines:
 }
 
 /** Text des PR-Kommentars (ohne Markierung). Alles Fremde ist entschärft. Reine Funktion. `invalidNote`: Hinweis „Review ungültig“ anhängen. */
-export function commentText(commit: string, result: ReviewResult, invalidNote = false, downgraded = 0): string {
-  const head = `Review des Agenten (Commit ${commit.slice(0, 12)})`;
+export function commentText(commit: string, result: ReviewResult, invalidNote = false, downgradedOrDeltaBase: number | string = 0, downgradedInDelta = 0): string {
+  // 4. Argument: Zahl = herabgestufte Befunde (Folgerunde), Text = Basis-Commit eines Delta-Reviews (dann zählt `downgradedInDelta`)
+  const deltaBase = typeof downgradedOrDeltaBase === "string" ? downgradedOrDeltaBase : undefined;
+  const downgraded = typeof downgradedOrDeltaBase === "number" ? downgradedOrDeltaBase : downgradedInDelta;
+  const head = deltaBase === undefined ? `Review des Agenten (Commit ${commit.slice(0, 12)})` : `Delta-Review des Agenten (Commit ${commit.slice(0, 12)}, nur die geänderten Stellen seit ${deltaBase.slice(0, 12)}; Ergebnis und offene Befunde des letzten Reviews gelten weiter)`;
   const findings = result.findings ?? [];
   const block = checkedBlock(result.checked);
   const tail = block === "" ? "" : `\n\n${block}`;
@@ -374,7 +410,7 @@ export class ReviewAgent {
       const own = state.tasks[id];
       const results = byTask.get(id);
       if (own === undefined && results === undefined) continue;
-      out[id] = structuredClone({ ...(own ?? { reviewed: [], gated: [], gateRequests: 0, fixRounds: 0, fixed: [], addressed: [], retried: [], planChecks: {} }), results: results ?? {} });
+      out[id] = structuredClone({ ...(own ?? { reviewed: [], gated: [], gateRequests: 0, fixRounds: 0, fixed: [], addressed: [], retried: [], deltas: {}, planChecks: {} }), results: results ?? {} });
     }
     return out;
   }
@@ -523,6 +559,67 @@ export class ReviewAgent {
     return added;
   }
 
+  /**
+   * Wie `noteForeignHead`, aber als Delta-Review (`review.deltaAfterMerge`): Der Kopf unterscheidet sich vom zuletzt geprüften Kopf
+   * `previous` nur in Konfliktstellen (`changes`). Gilt nur, wenn für `previous` ein gültiges Ergebnis vorliegt (sonst `false`: dann
+   * volles Review über `noteForeignHead`). `true`, wenn neu vorgemerkt.
+   */
+  async noteDeltaHead(taskId: Id, headSha: string, previous: string, changes: readonly DeltaChange[]): Promise<boolean> {
+    const task = await this.deps.uow.read.tasks.get(taskId);
+    if (!task || task.status !== "in-review" || !this.enabled(task.projectId) || !COMMIT_RE.test(previous)) return false;
+    const base = await this.reviewFor(taskId, previous);
+    if (!base || isInvalidReview(base)) return false;
+    let added = false;
+    await this.mutate((s) => {
+      const t = s.tasks[taskId];
+      if (t?.pending === headSha || t?.reviewed.includes(headSha)) return;
+      const own = this.taskOf(s, taskId);
+      own.pending = headSha;
+      own.pendingDelta = { commit: headSha, base: previous, changes: changes.map((c) => ({ file: c.file, patch: c.patch })) };
+      added = true;
+    });
+    return added;
+  }
+
+  /** Delta-Auftrag für den Job zum Kopf `commit`, falls er als Delta-Review vorgemerkt ist. */
+  async deltaFor(taskId: Id, commit: string): Promise<ReviewDelta | undefined> {
+    const own = (await this.load()).tasks[taskId];
+    if (own?.pending !== commit || own.pendingDelta?.commit !== commit) return undefined;
+    return { base: own.pendingDelta.base, changes: own.pendingDelta.changes.map((c) => ({ ...c })) };
+  }
+
+  /** Ein Delta-Review ist gescheitert (Job fehlgeschlagen): Der Kopf gilt als ungeprüft, ein volles Review wird vorgemerkt. */
+  async deltaFailed(taskId: Id, commit: string): Promise<void> {
+    if ((await this.load()).tasks[taskId]?.deltas[commit] === undefined) return;
+    await this.mutate((s) => {
+      const t = this.taskOf(s, taskId);
+      delete t.deltas[commit];
+      t.pending = commit;
+    });
+    this.deps.log.info("Delta-Review gescheitert, volles Review wird vorgemerkt", { taskId, commit: commit.slice(0, 12) });
+  }
+
+  /** Der gemerkte Stand der Hunks, wenn er zum Commit `commit` gehört; sonst `undefined` (dann gilt: volles Review). */
+  async prHunks(taskId: Id, commit: string): Promise<HunkMap | undefined> {
+    const stored = (await this.load()).tasks[taskId]?.prHunks;
+    return stored?.commit === commit ? structuredClone(stored.files) : undefined;
+  }
+
+  /** Der beim gemerkten Stand gelesene Kopf des Standard-Branches (Basis für die Main-Seite einer Änderung); `undefined`, wenn unbekannt. */
+  async prMainHead(taskId: Id, commit: string): Promise<string | undefined> {
+    const stored = (await this.load()).tasks[taskId]?.prHunks;
+    return stored?.commit === commit ? stored.mainHead : undefined;
+  }
+
+  /** Merkt den Stand der Hunks zum Commit (`undefined`: Stand unbekannt, löscht den alten) samt Kopf des Standard-Branches, falls bekannt. */
+  async savePrHunks(taskId: Id, commit: string, files: HunkMap | undefined, mainHead?: string): Promise<void> {
+    await this.mutate((s) => {
+      const t = this.taskOf(s, taskId);
+      if (files === undefined) delete t.prHunks;
+      else t.prHunks = { commit, files: structuredClone(files), ...(mainHead !== undefined ? { mainHead } : {}) };
+    });
+  }
+
   /** Für die Ansicht der PR-Gruppe: Liegt ein Review-Ergebnis für den Kopf `headSha` vor (auch als Mitglied eines gemeinsamen Reviews)? `undefined` bei ausgeschaltetem Review oder ohne Kopf. */
   async reviewStateOf(task: Pick<Task, "id" | "projectId">, headSha: string | undefined): Promise<"done" | "pending" | undefined> {
     if (!this.enabled(task.projectId) || headSha === undefined) return undefined;
@@ -560,7 +657,7 @@ export class ReviewAgent {
       if (t.reviewed.includes(commit)) return;
       t.reviewed.push(commit);
       added = true;
-      if (prior) s.results[`unchanged-${commit}`] = { ...structuredClone(prior), commit, at: this.deps.now().toISOString(), notice: `Keine Änderung am PR seit ${previous.slice(0, 12)}, Ergebnis übernommen.` };
+      if (prior && !isInvalidReview(prior)) s.results[`unchanged-${commit}`] = { ...withoutDelta(structuredClone(prior)), commit, at: this.deps.now().toISOString(), adopted: true as const, notice: `Keine Änderung am PR seit ${previous.slice(0, 12)}, Ergebnis übernommen.` };
     });
     return added;
   }
@@ -652,14 +749,20 @@ export class ReviewAgent {
     if (own === undefined || (own.pending !== commit && own.reviewed.includes(commit))) return;
     await this.mutate((s) => {
       const t = this.taskOf(s, taskId);
+      const delta = t.pendingDelta;
+      if (delta?.commit === commit && t.pending === commit) {
+        t.deltas[commit] = delta.base;
+        for (const k of Object.keys(t.deltas).slice(0, -MAX_DELTAS)) delete t.deltas[k];
+      }
       if (t.pending === commit) delete t.pending;
+      if (delta?.commit === commit) delete t.pendingDelta;
       if (!t.reviewed.includes(commit)) t.reviewed.push(commit);
     });
-    await this.snapshotFiles(taskId);
+    await this.snapshotFiles(taskId, commit);
   }
 
   /** Best effort: den PR-Dateistand beim vergebenen Review festhalten (Vergleichsbasis für fremde Pushes). Ohne Stand gilt später: Review. */
-  private async snapshotFiles(taskId: Id): Promise<void> {
+  private async snapshotFiles(taskId: Id, commit: string): Promise<void> {
     try {
       const task = await this.deps.uow.read.tasks.get(taskId);
       const project = task ? await this.deps.uow.read.projects.get(task.projectId) : undefined;
@@ -672,6 +775,26 @@ export class ReviewAgent {
     } catch (error) {
       this.deps.log.warn("PR-Dateistand konnte nicht festgehalten werden", { taskId, message: message(error) });
     }
+    await this.snapshotHunks(taskId, commit);
+  }
+
+  /** Best effort: die Hunks des eigenen Diffs zum Commit festhalten (Vergleichsbasis für `review.deltaAfterMerge`). Ohne verlässlichen Diff wird der Stand gelöscht: dann gilt später: volles Review. */
+  private async snapshotHunks(taskId: Id, commit: string): Promise<void> {
+    try {
+      const task = await this.deps.uow.read.tasks.get(taskId);
+      const project = task ? await this.deps.uow.read.projects.get(task.projectId) : undefined;
+      if (!task || !project || !DELTA_DEF || !this.deps.settings.resolve(DELTA_DEF, project.id).value) return;
+      const pr = await this.primaryPr(task, project);
+      const entry = pr ? this.deps.scm.get(pr.scmPlugin) : undefined;
+      // PR-Gruppe: kein Delta-Review (`repoId` gesetzt)
+      if (!entry || !pr || pr.repoId !== undefined) return;
+      const own = await fetchOwnDiff(entry.scm, pr.repoUrl, pr.number, commit).catch(() => undefined);
+      const getHead = (entry.scm as { getBranchHead?: (repoUrl: string, branch?: string) => Promise<{ sha: string }> }).getBranchHead;
+      const mainHead = typeof getHead === "function" ? await getHead.call(entry.scm, pr.repoUrl).then((h) => h.sha, () => undefined) : undefined;
+      await this.savePrHunks(taskId, commit, own?.hunks, mainHead);
+    } catch (error) {
+      this.deps.log.warn("Hunks des PR konnten nicht festgehalten werden", { taskId, message: message(error) });
+    }
   }
 
   // ---- Ergebnis --------------------------------------------------------------
@@ -681,6 +804,12 @@ export class ReviewAgent {
    * oder `undefined`, wenn es keines gibt (noch nicht geprüft, Lauf läuft oder scheiterte).
    */
   async reviewFor(taskId: Id, commit: string): Promise<StoredReview | undefined> {
+    const best = await this.rawFor(taskId, commit);
+    return best === undefined ? undefined : this.resolveDelta(best);
+  }
+
+  /** Das jüngste gespeicherte Ergebnis zum Commit, ohne ein Delta-Review aufzulösen. */
+  private async rawFor(taskId: Id, commit: string): Promise<StoredReview | undefined> {
     let best: StoredReview | undefined;
     for (const stored of Object.values((await this.load()).results)) {
       if (stored.taskId !== taskId || (stored.commit !== commit && !(stored.members ?? []).some((m) => m.headSha === commit))) continue;
@@ -690,13 +819,36 @@ export class ReviewAgent {
     return best === undefined ? undefined : structuredClone(best);
   }
 
+  /**
+   * Ein Delta-Review gilt nur zusammen mit dem Review seines Basis-Kopfs (das selbst ein volles, übernommenes oder Delta-Review sein
+   * kann): Die Befunde beider zusammen sind das Ergebnis für den Kopf. Fehlt das Basis-Review oder ist es ungültig, gilt der Kopf als
+   * ungeprüft (`undefined`). Ein volles Ergebnis kommt unverändert zurück.
+   */
+  private async resolveDelta(stored: StoredReview, depth = 0): Promise<StoredReview | undefined> {
+    if (stored.mode !== "delta") return stored;
+    if (stored.baseCommit === undefined || depth >= MAX_DELTA_CHAIN) return undefined;
+    const raw = await this.rawFor(stored.taskId, stored.baseCommit);
+    const base = raw === undefined ? undefined : await this.resolveDelta(raw, depth + 1);
+    if (!base || isInvalidReview(base)) return undefined;
+    const seen = new Set<string>();
+    const findings = [...base.findings, ...stored.findings].filter((f) => {
+      const key = `${f.severity}\n${findingKey(f)}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    return { ...stored, findings };
+  }
+
   /** Das jüngste Ergebnis der Aufgabe, egal zu welchem Commit (Reiter „Änderungen“: ein älteres Review wird als veraltet gezeigt). */
   async latestFor(taskId: Id): Promise<StoredReview | undefined> {
     let best: StoredReview | undefined;
     for (const stored of Object.values((await this.load()).results)) {
       if (stored.taskId === taskId && (best === undefined || stored.at >= best.at)) best = stored;
     }
-    return best === undefined ? undefined : structuredClone(best);
+    if (best === undefined) return undefined;
+    // Ein Delta-Review zeigt zusammen mit den Befunden des vollen Reviews; ohne gültige Basis nur das Delta selbst
+    return structuredClone((await this.resolveDelta(structuredClone(best))) ?? best);
   }
 
   /** Das gemerkte Ergebnis eines Review-Laufs, oder `undefined`. */
@@ -713,6 +865,22 @@ export class ReviewAgent {
     const { runId, taskId, commit } = input;
     let result: ReviewResult = input.result;
     let downgraded = 0;
+    // Delta-Review (`review.deltaAfterMerge`): Ist das Ergebnis ungültig oder fehlt das gültige Review des Basis-Kopfs, gilt der Kopf als
+    // ungeprüft; dann wird ein volles Review vorgemerkt (sonst bliebe der Auto-Merge bei „nicht geprüft“ stehen).
+    const deltaBase = (await this.load()).tasks[taskId]?.deltas[commit];
+    if (deltaBase !== undefined) {
+      const invalidDelta = result.notice !== undefined && (result.findings ?? []).length === 0;
+      const base = invalidDelta ? undefined : await this.reviewFor(taskId, deltaBase);
+      if (invalidDelta || !base || isInvalidReview(base)) {
+        await this.mutate((s) => {
+          const t = this.taskOf(s, taskId);
+          delete t.deltas[commit];
+          t.pending = commit;
+        });
+        this.deps.log.info("Delta-Review ohne gültiges Ergebnis, volles Review wird vorgemerkt", { taskId, commit: commit.slice(0, 12) });
+        return;
+      }
+    }
     const unknownKeys = unknownCheckedKeys(result.checked);
     if (unknownKeys.length > 0) {
       const v = this.deps.versions?.();
@@ -734,7 +902,8 @@ export class ReviewAgent {
       result = { ...result, findings: enforced.findings };
     }
     await this.mutate((s) => {
-      s.results[runId] = { taskId, commit, at: this.deps.now().toISOString(), findings: result.findings ?? [], ...(result.checked === undefined ? {} : { checked: result.checked }), ...(result.notice === undefined ? {} : { notice: result.notice }), ...(input.members === undefined || input.members.length === 0 ? {} : { members: input.members.map((m) => ({ repoId: m.repoId, headSha: m.headSha })) }) };
+      if (deltaBase !== undefined) delete this.taskOf(s, taskId).deltas[commit];
+      s.results[runId] = { taskId, commit, at: this.deps.now().toISOString(), ...(deltaBase === undefined ? {} : { mode: "delta" as const, baseCommit: deltaBase }), findings: result.findings ?? [], ...(result.checked === undefined ? {} : { checked: result.checked }), ...(result.notice === undefined ? {} : { notice: result.notice }), ...(input.members === undefined || input.members.length === 0 ? {} : { members: input.members.map((m) => ({ repoId: m.repoId, headSha: m.headSha })) }) };
     });
     const task = await this.deps.uow.read.tasks.get(taskId);
     const project = task ? await this.deps.uow.read.projects.get(task.projectId) : undefined;
@@ -756,7 +925,7 @@ export class ReviewAgent {
     }
     await this.stat(runId, task, project, commit, mode, result, invalid);
     await this.learn(task, project, mode, result.findings ?? []);
-    await this.comment(task, project, commit, result, invalid && mode === "gate", downgraded);
+    await this.comment(task, project, commit, result, invalid && mode === "gate", downgraded, deltaBase);
     if ((mode === "gate" || mode === "fix") && this.autoChanges(project.id)) await this.autoRound(input.runId, task, project, commit, result.findings ?? []);
     else if (mode === "gate") await this.gate(task, commit, result.findings ?? []);
     else if (mode === "fix") await this.fixRound(input.runId, task, project, commit, result.findings ?? []);
@@ -798,7 +967,7 @@ export class ReviewAgent {
     }
   }
 
-  private async comment(task: Task, project: Project, commit: string, result: ReviewResult, invalidNote = false, downgraded = 0): Promise<void> {
+  private async comment(task: Task, project: Project, commit: string, result: ReviewResult, invalidNote = false, downgraded = 0, deltaBase?: string): Promise<void> {
     try {
       const prs = await this.prsOfTask(task, project);
       const known = new Set(prs.flatMap((p) => (p.repoId === undefined ? [] : [p.repoId])));
@@ -807,7 +976,7 @@ export class ReviewAgent {
         const entry = this.deps.scm.get(pr.scmPlugin);
         if (!entry) continue;
         if (pr.repoId === undefined) {
-          await entry.scm.comment(pr.repoUrl, pr.number, withMarker(commentText(commit, result, invalidNote, downgraded), "review", task.id));
+          await entry.scm.comment(pr.repoUrl, pr.number, withMarker(commentText(commit, result, invalidNote, deltaBase ?? downgraded, deltaBase === undefined ? 0 : downgraded), "review", task.id));
           continue;
         }
         // Gruppe: Kommentar je PR mit den Befunden dieses Repos (der Präfix `<repo-id>:` fällt weg); Fehler eines PR halten die anderen nicht auf
@@ -1066,7 +1235,7 @@ export class ReviewAgent {
   // ---- Datei -----------------------------------------------------------------
 
   private taskOf(state: State, taskId: Id): ReviewTaskState {
-    return (state.tasks[taskId] ??= { reviewed: [], gated: [], gateRequests: 0, fixRounds: 0, fixed: [], addressed: [], retried: [], planChecks: {} });
+    return (state.tasks[taskId] ??= { reviewed: [], gated: [], gateRequests: 0, fixRounds: 0, fixed: [], addressed: [], retried: [], deltas: {}, planChecks: {} });
   }
 
   private load(): Promise<State> {

@@ -165,6 +165,7 @@ function Notices({ repo }: { repo: ChangesRepo }) {
       )}
       {repo.source === "run-patch" && repo.truncated && <p data-testid="changes-truncated">{t("changes.truncated", { count: repo.omittedFiles })}</p>}
       {repo.review?.stale === true && <p data-testid="changes-review-stale">{t("changes.reviewStale", { commit: repo.review.commit.slice(0, 12) })}</p>}
+      {repo.review?.mode === "delta" && <p data-testid="changes-review-delta">{t("changes.reviewDelta")}</p>}
       {repo.review === null && repo.source !== "unavailable" && <p>{t("changes.noReview")}</p>}
     </div>
   );
