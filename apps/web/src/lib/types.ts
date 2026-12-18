@@ -411,6 +411,7 @@ export interface StringSettingDef extends SettingDefBase {
     | "glob-list"
     | "host-list"
     | "https-url"
+    | "label-list"
     | "liquid-template"
     | "model-name"
     | "path-list"
@@ -420,6 +421,7 @@ export interface StringSettingDef extends SettingDefBase {
     | "secret-name"
     | "skill-invoke"
     | "skill-list"
+    | "teams-public-url"
     | "time-zone"
     | "worker-list";
   /** Mehrzeiliger Text (Textarea) */
@@ -505,6 +507,8 @@ export interface SettingsView {
   workerAssignments?: Record<string, string[]>;
   registry: SettingDef[];
   sections: SettingsSectionDef[];
+  /** Messaging-Endpunkt für die Teams-Bot-Registrierung (`<chat.teams.publicUrl>/api/chat/teams/messages`); fehlt ohne Adresse */
+  teamsMessagingEndpoint?: string;
 }
 
 /** Eintrag aus `GET /api/projects/:id/settings`: wirksamer Wert samt Quelle (Vorrang: Projekt > global > Worker > Standard) */
@@ -1437,7 +1441,7 @@ export interface AutomationView {
   createdBy: string;
 }
 
-/** Befund eines Audit-Laufs (Tabelle der Entscheidung 0047, Abschnitt 3); der Server liefert sie erst mit Baustein B, daher optional */
+/** Befund eines Audit-Laufs (Tabelle der Entscheidung 0047, Abschnitt 3); der Server liefert sie ab Baustein B, daher optional */
 export interface AutomationFindingView {
   package: string;
   version: string;

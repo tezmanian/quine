@@ -5,6 +5,8 @@ import { z } from "zod";
 import { DEFAULT_BRANCH_TEMPLATE, SAMPLE_BRANCH_VARS, validateTemplate } from "@quine/core";
 import type { Id, Logger } from "@quine/plugin-sdk";
 import type { Actor } from "./auth.js";
+import { AUDIT_FORMATS, SEVERITIES } from "./audit-parsers.js";
+import { GROUPINGS, validateLabelList } from "./audit-tickets.js";
 import { ApiError } from "./errors.js";
 import { MAX_SCHEDULE_WINDOWS_LENGTH, SCHEDULE_APPLY_TO, isValidTimeZone, parseWindows, resolveTimeZone, validateWindows, type ScheduleApplyTo, type ScheduleConfig } from "./schedule.js";
 import { HISTORY_KEY_PREFIX, clipHistoryValue, type HistoryEntry, type SettingsHistory } from "./settings-history.js";
@@ -65,6 +67,7 @@ export type StringFormat =
   | "glob-list"
   | "host-list"
   | "https-url"
+  | "label-list"
   | "liquid-template"
   | "model-name"
   | "path-list"
@@ -74,6 +77,7 @@ export type StringFormat =
   | "secret-name"
   | "skill-invoke"
   | "skill-list"
+  | "teams-public-url"
   | "time-zone"
   | "worker-list";
 
@@ -83,6 +87,7 @@ export const FORMAT_VALIDATORS: Record<StringFormat, (value: string) => string |
   "glob-list": validateArtifactGlobs,
   "host-list": validateHostList,
   "https-url": validateHttpsUrl,
+  "label-list": validateLabelList,
   "liquid-template": (value) => validateTemplate(value, SAMPLE_BRANCH_VARS as unknown as Record<string, unknown>),
   "model-name": validateModelName,
   "path-list": validatePathList,
@@ -92,6 +97,7 @@ export const FORMAT_VALIDATORS: Record<StringFormat, (value: string) => string |
   "secret-name": validateSecretName,
   "skill-invoke": validateSkillInvoke,
   "skill-list": validateSkillList,
+  "teams-public-url": validateTeamsPublicUrl,
   "time-zone": (value) => (value === "" || isValidTimeZone(value) ? null : "keine gültige Zeitzone (IANA-Name, z. B. Europe/Berlin)"),
   "worker-list": validateWorkerList,
 };
@@ -553,6 +559,18 @@ export function validateHttpsUrl(value: string): string | null {
   return null;
 }
 
+/** Öffentliche Adresse für den Teams-Eingang: nur `https://` (auch kein http für localhost), sonst wie `validateHttpsUrl`. */
+export function validateTeamsPublicUrl(value: string): string | null {
+  if (value !== "" && !/^https:\/\//i.test(value)) return "Nur https:// ist erlaubt (z. B. https://quine.example.org)";
+  return validateHttpsUrl(value);
+}
+
+/** Der Messaging-Endpunkt für die Bot-Registrierung (`<publicUrl>/api/chat/teams/messages`) oder `undefined`, wenn keine Adresse gesetzt ist. */
+export function teamsMessagingEndpoint(publicUrl: string): string | undefined {
+  const base = publicUrl.trim().replace(/\/+$/, "");
+  return base === "" ? undefined : `${base}/api/chat/teams/messages`;
+}
+
 /** Höchstzahl der Einträge in `agentSecrets.allowPlainHttpHosts` und Höchstlänge des Textes */
 export const MAX_PLAIN_HTTP_HOSTS = 20;
 export const MAX_PLAIN_HTTP_HOSTS_LENGTH = 2000;
@@ -939,9 +957,21 @@ export const REGISTRY: readonly SettingDef[] = [
     maxLength: 1000,
     label: "Sicherheits-Scan: Befehl",
     description:
-      "Shell-Befehl mit JSON-Ausgabe im Format von pnpm audit --json. Leer = Prüfung übersprungen. Läuft nur in der Sandbox, ohne Zugangsdaten.",
+      "Shell-Befehl mit JSON-Ausgabe im Format der Einstellung quality.audit.format. Leer = Prüfung übersprungen. Läuft nur in der Sandbox, ohne Zugangsdaten.",
     section: "quality",
     messages: { string: "quality.audit.command muss ein Text sein", max: "quality.audit.command darf höchstens 1000 Zeichen lang sein" },
+  }),
+  choiceSetting({
+    key: "quality.audit.format",
+    scope: "project",
+    options: [...AUDIT_FORMATS],
+    optionLabels: { "composer-audit": "composer audit", "npm-audit": "npm audit / pnpm audit", osv: "OSV-Scanner" },
+    default: "npm-audit",
+    label: "Sicherheits-Scan: Format",
+    description:
+      "Format der Ausgabe des Befehls. Die Scorecard liest sie mit denselben Parsern wie die Audit-Automatisierungen. Unlesbare Ausgabe zählt als nicht ausgeführt, nie als keine Befunde. Bei einem Wechsel wird der Stand von main neu aufgenommen.",
+    section: "quality",
+    messages: { choice: "quality.audit.format muss composer-audit, npm-audit oder osv sein" },
   }),
   choiceSetting({
     key: "quality.docs.level",
@@ -1829,6 +1859,30 @@ export const REGISTRY: readonly SettingDef[] = [
     messages: { int: "review.testTimeoutMinutes muss eine ganze Zahl (Minuten) sein", min: "review.testTimeoutMinutes muss mindestens 1 sein", max: "review.testTimeoutMinutes darf höchstens 120 sein" },
   }),
   choiceSetting({
+    key: "review.waitForCi",
+    scope: "project",
+    options: ["off", "green", "done"],
+    optionLabels: { off: "Nicht warten", green: "Auf grüne CI warten", done: "Auf fertige CI warten" },
+    default: "off",
+    label: "Review erst nach fertiger CI",
+    description:
+      "Nicht warten (Standard): Das Review startet gleich nach dem Push, auch wenn die CI noch läuft. Auf fertige CI warten: Das Review startet, sobald alle Checks des Kopfes abgeschlossen sind, und bekommt das Ergebnis je Job. Auf grüne CI warten: Zusätzlich startet bei roter CI kein Review; zuerst läuft die CI-Reparatur, das Review kommt erst für den grünen Kopf. Meldet die CI keine Checks, wartet das Review nur kurz (2 Minuten nach dem Push). Nach `review.waitForCiMinutes` läuft es in jedem Fall, mit dem Vermerk „CI nicht fertig“.",
+    section: "review",
+    messages: { choice: "review.waitForCi muss off, green oder done sein" },
+  }),
+  intSetting({
+    key: "review.waitForCiMinutes",
+    scope: "project",
+    min: 1,
+    max: 240,
+    default: 30,
+    label: "Höchste Wartezeit auf die CI vor dem Review (Minuten)",
+    description: "Gilt nur bei `review.waitForCi` ≠ Nicht warten: Ist die CI nach dieser Zeit seit dem Push nicht fertig (bzw. nicht grün), läuft das Review trotzdem; der Reviewer vermerkt „CI nicht fertig“. Gespeichert wird in Minuten.",
+    unit: "count",
+    section: "review",
+    messages: { int: "review.waitForCiMinutes muss eine ganze Zahl (Minuten) sein", min: "review.waitForCiMinutes muss mindestens 1 sein", max: "review.waitForCiMinutes darf höchstens 240 sein" },
+  }),
+  choiceSetting({
     key: "usage.splitSummary",
     scope: "project",
     options: ["off", "on"],
@@ -1916,6 +1970,78 @@ export const REGISTRY: readonly SettingDef[] = [
     section: "automations",
     messages: { int: "automations.timeoutMinutes muss eine ganze Zahl sein", min: "automations.timeoutMinutes muss mindestens 1 sein", max: "automations.timeoutMinutes darf höchstens 120 sein" },
   }),
+  boolSetting({
+    key: "automations.audit.createTickets",
+    scope: "project",
+    default: false,
+    label: "Tickets aus Audit-Befunden anlegen",
+    description:
+      "An: Ein erfolgreicher Lauf einer Audit-Automatisierung legt für neue Befunde Tickets an, kommentiert bekannte Tickets bei neuen Angaben und meldet im Ticket, wenn ein Befund nicht mehr gefunden wird (nur wenn auch automations.enabled an ist und der Tracker das Anlegen anbietet). Aus (Standard): Die Befunde stehen nur im Lauf-Protokoll; so zeigt ein erster Lauf, was Tickets bekämen.",
+    section: "automations",
+    messages: { bool: "automations.audit.createTickets muss true oder false sein" },
+  }),
+  choiceSetting({
+    key: "automations.audit.minSeverity",
+    scope: "project",
+    options: [...SEVERITIES],
+    optionLabels: { low: "Niedrig", moderate: "Mittel", high: "Hoch", critical: "Kritisch" },
+    default: "high",
+    label: "Mindest-Schweregrad für Tickets",
+    description: "Nur Befunde ab diesem Schweregrad bekommen ein Ticket (Standard: Hoch). Die übrigen stehen im Lauf-Protokoll.",
+    section: "automations",
+    messages: { choice: "automations.audit.minSeverity muss low, moderate, high oder critical sein" },
+  }),
+  intSetting({
+    key: "automations.audit.maxNewTickets",
+    scope: "project",
+    min: 1,
+    max: 50,
+    default: 5,
+    unit: "count",
+    label: "Neue Tickets je Lauf (Obergrenze)",
+    description: "Höchstzahl neuer Tickets je Lauf (bei Ticket je Befund). Der Rest steht im Lauf-Protokoll, ein Hinweis-Kommentar am ersten angelegten Ticket nennt ihn; beim nächsten Lauf kommen weitere dazu.",
+    section: "automations",
+    messages: { int: "automations.audit.maxNewTickets muss eine ganze Zahl sein", min: "automations.audit.maxNewTickets muss mindestens 1 sein", max: "automations.audit.maxNewTickets darf höchstens 50 sein" },
+  }),
+  choiceSetting({
+    key: "automations.audit.grouping",
+    scope: "project",
+    options: [...GROUPINGS],
+    optionLabels: { finding: "Ein Ticket je Befund", run: "Ein Sammelticket je Lauf" },
+    default: "finding",
+    label: "Tickets je Befund oder je Lauf",
+    description: "Ein Ticket je Befund (Standard): Duplikate und Erledigung bleiben einfach. Ein Sammelticket je Lauf hilft bei sehr vielen Befunden (höchstens 50 Befunde im Ticket).",
+    section: "automations",
+    messages: { choice: "automations.audit.grouping muss finding oder run sein" },
+  }),
+  stringSetting({
+    key: "automations.audit.labels",
+    scope: "project",
+    default: "",
+    maxLength: 500,
+    format: "label-list",
+    label: "Labels der Audit-Tickets",
+    description: "Kommagetrennte Labels, die jedes erzeugte Ticket bekommt (höchstens 20, je 50 Zeichen). Labels mit dem Anfang quine: setzt nur Quine selbst. Leer (Standard): keine.",
+    section: "automations",
+  }),
+  stringSetting({
+    key: "automations.audit.milestone",
+    scope: "project",
+    default: "",
+    maxLength: 100,
+    label: "Meilenstein der Audit-Tickets",
+    description: "Titel oder Nummer des Meilensteins, dem die erzeugten Tickets zugeordnet werden. Leer (Standard): keiner.",
+    section: "automations",
+  }),
+  boolSetting({
+    key: "automations.audit.quineLabel",
+    scope: "project",
+    default: false,
+    label: "Label der Ticket-Annahme an Audit-Tickets",
+    description: "An: Erzeugte Tickets bekommen das Label der Ticket-Annahme des Projekts (quine), und Quine nimmt sie selbst auf. Aus (Standard): Ein Mensch entscheidet, welches Ticket Quine bearbeitet.",
+    section: "automations",
+    messages: { bool: "automations.audit.quineLabel muss true oder false sein" },
+  }),
   choiceSetting({
     key: "learning.mode",
     scope: "project",
@@ -1980,6 +2106,27 @@ export const REGISTRY: readonly SettingDef[] = [
     description: "Alle (Standard): Rückfragen, Plan (Kurzfassung mit Link), Status und Ergebnis gehen als Antwort in den Thread. Nur was dich braucht: nur Rückfragen und Plan zur Freigabe. Keine: nur Antworten auf Befehle. Nie Logs, Diffs oder Geheimnisse.",
     section: "chat",
     messages: { choice: "chat.events muss all, needs-you oder off sein" },
+  }),
+  boolSetting({
+    key: "chat.teams.inbound",
+    scope: "global",
+    default: false,
+    label: "Teams-Eingang",
+    description:
+      "An: Quine nimmt Teams-Nachrichten des Bot Frameworks unter POST /api/chat/teams/messages an (ohne Sitzung; die Anmeldung ist allein das Bearer-Token der Aktivität, das das Teams-Plugin prüft). Aus (Standard): die Route antwortet 404 und lädt nichts. Wie die Adresse nach außen kommt (Tunnel, Reverse-Proxy), entscheidest du; mit QUINE_CHAT_INBOUND_PORT gibt es einen eigenen Port, der nur diese Route bedient.",
+    section: "chat",
+    messages: { bool: "chat.teams.inbound muss true oder false sein" },
+  }),
+  stringSetting({
+    key: "chat.teams.publicUrl",
+    scope: "global",
+    default: "",
+    label: "Öffentliche Adresse für Teams",
+    description:
+      "Die https-Adresse, unter der das Bot Framework Quine erreicht (z. B. https://quine.example.org). Sie wird nur angezeigt: Der Messaging-Endpunkt für die Bot-Registrierung in Azure ist <Adresse>/api/chat/teams/messages. Quine richtet keine Weiterleitung ein und öffnet nichts.",
+    section: "chat",
+    format: "teams-public-url",
+    maxLength: 300,
   }),
   intSetting({
     key: "learning.minEvents",
@@ -2444,6 +2591,8 @@ export interface SettingsView {
   workerConcurrency: { ui: Record<Id, number>; default: number; min: number; max: number };
   /** Zuweisung: je Worker-Kennung die Projekte, die ihn ausdrücklich erlauben (auch Kennungen, die nie gemeldet haben) */
   workerAssignments: Record<string, Id[]>;
+  /** Messaging-Endpunkt für die Teams-Bot-Registrierung aus `chat.teams.publicUrl` (nur Anzeige); fehlt ohne Adresse */
+  teamsMessagingEndpoint?: string;
   /** Das Register ohne Schema (Typ und Grenzen stehen im Eintrag) */
   registry: PublicSettingDef[];
   sections: SettingsSectionDef[];
@@ -2598,7 +2747,15 @@ export class SettingsService {
       workerAssignments: this.workerAssignments(),
       registry: this.registry.map(publicDef),
       sections: SECTIONS.map((s) => ({ ...s })),
+      ...this.teamsEndpoint(),
     };
+  }
+
+  /** Messaging-Endpunkt aus `chat.teams.publicUrl` (nur Anzeige); leer ohne Adresse */
+  private teamsEndpoint(): { teamsMessagingEndpoint?: string } {
+    const value = this.state.global["chat.teams.publicUrl"];
+    const endpoint = typeof value === "string" ? teamsMessagingEndpoint(value) : undefined;
+    return endpoint === undefined ? {} : { teamsMessagingEndpoint: endpoint };
   }
 
   /** Erlaubte Worker des Projekts (wirksamer Wert von `workers.allowed`); leer = jeder Worker */

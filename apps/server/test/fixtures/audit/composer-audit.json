@@ -1,0 +1,36 @@
+{
+    "advisories": {
+        "symfony/http-kernel": [
+            {
+                "advisoryId": "PKSA-hfzx-bmy3-qxr2",
+                "packageName": "symfony/http-kernel",
+                "affectedVersions": ">=4.4.0,<4.4.50|>=5.4.0,<5.4.20",
+                "title": "CVE-2022-24894: Prevent storing cookie headers in HttpCache",
+                "cve": "CVE-2022-24894",
+                "link": "https://symfony.com/cve-2022-24894",
+                "reportedAt": "2023-02-01T08:00:00+00:00",
+                "sources": [
+                    { "name": "GitHub", "remoteId": "GHSA-h7vf-5wrv-9fhv" },
+                    { "name": "FriendsOfPHP/security-advisories", "remoteId": "symfony/http-kernel/CVE-2022-24894.yaml" }
+                ],
+                "severity": "high"
+            }
+        ],
+        "twig/twig": [
+            {
+                "advisoryId": "PKSA-5y8f-qk4c-nwq6",
+                "packageName": "twig/twig",
+                "affectedVersions": ">=1.0.0,<1.44.8",
+                "title": "Unguarded calls to __toString() when nesting an object into an array",
+                "cve": null,
+                "link": "https://example.invalid/advisory",
+                "reportedAt": "2024-03-04T10:00:00+00:00",
+                "sources": [{ "name": "FriendsOfPHP/security-advisories", "remoteId": "twig/twig/2024-03-04.yaml" }],
+                "severity": null
+            }
+        ]
+    },
+    "abandoned": {
+        "swiftmailer/swiftmailer": "symfony/mailer"
+    }
+}

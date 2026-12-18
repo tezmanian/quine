@@ -8,3 +8,4 @@ apps/server/test/ui-actions.test.ts
 apps/web/test/i18n-messages.test.ts
 apps/web/test/messages-areas.test.ts
 apps/web/test/settings-i18n.test.ts
+apps/worker/test/learnings-paths.test.ts

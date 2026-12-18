@@ -29,6 +29,7 @@ export function globalRows(view: SettingsView, sectionId: string, ctx: I18nCtx):
         origin: origin.text,
         originKind: origin.kind,
         warning: def.key === "agent.timeoutMs" ? warning : undefined,
+        ...(def.key === "chat.teams.publicUrl" && view.teamsMessagingEndpoint !== undefined ? { note: ctx.t("settings.teamsEndpoint", { endpoint: view.teamsMessagingEndpoint }) } : {}),
       };
     });
 }

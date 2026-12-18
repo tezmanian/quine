@@ -327,6 +327,7 @@
     "sectionsLabel": "Sections",
     "save": "Save",
     "saving": "Saving …",
+    "teamsEndpoint": "Messaging endpoint for the bot registration: {endpoint}",
     "saveHint": "New values apply from the next run, without a restart.",
     "reset": "Reset",
     "notSet": "not set",
@@ -451,6 +452,19 @@
     "review_testTimeoutMinutes": {
       "label": "Review test time limit (minutes)",
       "description": "If the test run in review takes longer, the worker stops it and the result reads “time limit reached”. Stored in minutes."
+    },
+    "review_waitForCi": {
+      "label": "Review only after CI has finished",
+      "description": "Do not wait (default): the review starts right after the push, even while CI is still running. Wait for finished CI: the review starts once all checks of the head have completed and receives the result per job. Wait for green CI: additionally, no review starts while CI is red; the CI repair runs first and the review only comes for the green head. If CI reports no checks, the review waits only briefly (2 minutes after the push). After `review.waitForCiMinutes` it runs in any case, with the note “CI not finished”.",
+      "options": {
+        "off": "Do not wait",
+        "green": "Wait for green CI",
+        "done": "Wait for finished CI"
+      }
+    },
+    "review_waitForCiMinutes": {
+      "label": "Longest wait for CI before review (minutes)",
+      "description": "Only applies when `review.waitForCi` is not “Do not wait”: if CI is not finished (or not green) after this time since the push, the review runs anyway; the reviewer notes “CI not finished”. Stored in minutes."
     },
     "review_fixRounds": {
       "label": "Fix rounds after review",
@@ -744,6 +758,44 @@
       "label": "Maximum time limit per automation",
       "description": "Upper bound in minutes for the command of an automation; a higher time limit of the automation is cut to this value. After the limit the run counts as not run."
     },
+    "automations_audit_createTickets": {
+      "label": "Create tickets from audit findings",
+      "description": "On: A successful run of an audit automation creates tickets for new findings, comments on known tickets when details change, and notes in the ticket when a finding is no longer found (only if automations.enabled is on too and the tracker offers ticket creation). Off (default): The findings appear only in the run log, so a first run shows what would get tickets."
+    },
+    "automations_audit_minSeverity": {
+      "label": "Minimum severity for tickets",
+      "description": "Only findings at or above this severity get a ticket (default: High). The others appear in the run log.",
+      "options": {
+        "low": "Low",
+        "moderate": "Moderate",
+        "high": "High",
+        "critical": "Critical"
+      }
+    },
+    "automations_audit_maxNewTickets": {
+      "label": "New tickets per run (cap)",
+      "description": "Maximum number of new tickets per run (with one ticket per finding). The rest appears in the run log, and a note comment on the first ticket created names it; further ones follow with the next runs."
+    },
+    "automations_audit_grouping": {
+      "label": "Tickets per finding or per run",
+      "description": "One ticket per finding (default): duplicates and completion stay simple. One collective ticket per run helps with very many findings (at most 50 findings in the ticket).",
+      "options": {
+        "finding": "One ticket per finding",
+        "run": "One collective ticket per run"
+      }
+    },
+    "automations_audit_labels": {
+      "label": "Labels of audit tickets",
+      "description": "Comma-separated labels every created ticket gets (at most 20, 50 characters each). Labels starting with quine: are set only by Quine itself. Empty (default): none."
+    },
+    "automations_audit_milestone": {
+      "label": "Milestone of audit tickets",
+      "description": "Title or number of the milestone the created tickets are assigned to. Empty (default): none."
+    },
+    "automations_audit_quineLabel": {
+      "label": "Intake label on audit tickets",
+      "description": "On: Created tickets get the project's ticket intake label (quine) and Quine picks them up by itself. Off (default): A human decides which ticket Quine works on."
+    },
     "mcp_enabled": {
       "label": "Enable MCP access",
       "description": "On: the server answers MCP requests at /mcp (only on the port QUINE_MCP_PORT), using personal API tokens and the permissions of the user. Off (default): /mcp answers 404."
@@ -871,7 +923,16 @@
     },
     "quality_audit_command": {
       "label": "Security scan: command",
-      "description": "Shell command with JSON output in the format of pnpm audit --json. Empty = check skipped. Runs only in the sandbox, without credentials."
+      "description": "Shell command whose JSON output is in the format of the setting quality.audit.format. Empty = check skipped. Runs only in the sandbox, without credentials."
+    },
+    "quality_audit_format": {
+      "label": "Security scan: format",
+      "description": "Format of the command output. The scorecard reads it with the same parsers as the audit automations. Unreadable output counts as not run, never as no findings. When you change it, the state of main is recorded anew.",
+      "options": {
+        "composer-audit": "composer audit",
+        "npm-audit": "npm audit / pnpm audit",
+        "osv": "OSV-Scanner"
+      }
     },
     "quality_docs_level": {
       "label": "Docs: level",
@@ -914,6 +975,14 @@
         "needs-you": "Only what needs you",
         "off": "None"
       }
+    },
+    "chat_teams_inbound": {
+      "label": "Teams inbound",
+      "description": "On: Quine accepts Teams messages from the Bot Framework at POST /api/chat/teams/messages (no session; the only authentication is the bearer token of the activity, which the Teams plugin verifies). Off (default): the route answers 404 and loads nothing. How the address reaches the outside (tunnel, reverse proxy) is up to you; QUINE_CHAT_INBOUND_PORT gives a separate port that serves only this route."
+    },
+    "chat_teams_publicUrl": {
+      "label": "Public address for Teams",
+      "description": "The https address at which the Bot Framework reaches Quine (e.g. https://quine.example.org). It is only displayed: the messaging endpoint for the bot registration in Azure is <address>/api/chat/teams/messages. Quine sets up no forwarding and opens nothing."
     }
   }
 }

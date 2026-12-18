@@ -82,6 +82,8 @@ const def = (right: Right): RightDef => RIGHTS[right];
 export const ROUTE_RIGHTS: Readonly<Record<string, Right | "public">> = {
   // Anmeldung
   "GET /api/auth/providers": "public",
+  // Teams-Eingang (Entscheidung 0042): ohne Sitzung und ohne UI-Token; die Anmeldung ist das Bearer-Token der Aktivität (chat-inbound.ts)
+  "POST /api/chat/teams/messages": "public",
   "POST /api/auth/:provider/start": "public",
   "POST /api/auth/:provider/complete": "public",
   "POST /api/auth/logout": "session",
@@ -497,6 +499,7 @@ export const UI_ACTION_EXCEPTIONS: Readonly<Record<string, string>> = {
   "POST /api/auth/local/password": "jeder angemeldete Benutzer darf sein eigenes Passwort ändern (Entscheidung 0023)",
   "POST /api/projects/:id/evidence": "Nachweis-Notizen (Entscheidung 0043, Baustein A): noch kein Knopf in der Web-UI",
   "DELETE /api/evidence/:id": "Nachweis löschen (Entscheidung 0043, Baustein A): noch kein Knopf in der Web-UI",
+  "POST /api/chat/teams/messages": "Teams-Eingang (Entscheidung 0042, Baustein D), ohne Sitzung (public); Anmeldung ist das Bearer-Token der Aktivität",
   "POST /api/events-ticket": "technisch: Ticket für die Live-Verbindung, kein Knopf",
   "POST /api/api-tokens": "jeder angemeldete Benutzer darf eigene API-Tokens anlegen, Höchstrolle bis zur eigenen Rolle (Entscheidung 0032)",
   "DELETE /api/api-tokens/:id": "jeder angemeldete Benutzer darf eigene API-Tokens widerrufen; admin alle (Entscheidung 0032)",

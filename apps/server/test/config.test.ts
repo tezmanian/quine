@@ -117,6 +117,15 @@ describe("loadConfig", () => {
     expect(config).toMatchObject({ host: "0.0.0.0", port: 8080, maxAttempts: 5, lockMs: 1000, workerToken: "t", uiToken: "ui-token" });
   });
 
+  it("QUINE_CHAT_INBOUND_PORT und QUINE_CHAT_INBOUND_HOST: ohne Wert aus, Adresse wie QUINE_HOST", () => {
+    const off = loadConfig({ QUINE_DATA_DIR: tempDir() }).config;
+    expect(off).toMatchObject({ chatInboundPort: undefined, chatInboundHost: "127.0.0.1" });
+    const same = loadConfig({ QUINE_DATA_DIR: tempDir(), QUINE_HOST: "0.0.0.0", QUINE_UI_TOKEN: "t", QUINE_CHAT_INBOUND_PORT: "3003" }).config;
+    expect(same).toMatchObject({ chatInboundPort: 3003, chatInboundHost: "0.0.0.0" });
+    const own = loadConfig({ QUINE_DATA_DIR: tempDir(), QUINE_CHAT_INBOUND_PORT: "3003", QUINE_CHAT_INBOUND_HOST: "10.0.0.5" }).config;
+    expect(own).toMatchObject({ chatInboundPort: 3003, chatInboundHost: "10.0.0.5" });
+  });
+
   it("QUINE_MCP_PORT und QUINE_MCP_HOST: ohne Wert aus, Adresse wie QUINE_HOST, Standard der Ratenbegrenzung 60 je Minute", () => {
     const off = loadConfig({ QUINE_DATA_DIR: tempDir() }).config;
     expect(off).toMatchObject({ mcpPort: undefined, mcpHost: "127.0.0.1", mcpRateLimit: 60, mcpRateWindowMs: 60_000 });

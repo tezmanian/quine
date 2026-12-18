@@ -50,6 +50,7 @@ export interface StringField extends FieldBase {
     | "glob-list"
     | "host-list"
     | "https-url"
+    | "label-list"
     | "liquid-template"
     | "model-name"
     | "path-list"
@@ -59,6 +60,7 @@ export interface StringField extends FieldBase {
     | "secret-name"
     | "skill-invoke"
     | "skill-list"
+    | "teams-public-url"
     | "time-zone"
     | "worker-list";
   /** Mehrzeiliger Text: Textarea mit Zeichenzähler */

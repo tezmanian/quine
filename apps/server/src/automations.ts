@@ -3,6 +3,8 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 import type { Id, Logger, Project, StorageProvider, Task } from "@quine/plugin-sdk";
 import { hasTokenPattern } from "./agents.js";
+import { AUDIT_FORMATS, countBySeverity, parseAudit, severityRank, SEVERITIES, type AuditFormat, type Finding, type Severity } from "./audit-parsers.js";
+import { EMPTY_TICKET_RESULT, type AuditTicketSettings, type AuditTickets, type TicketResult } from "./audit-tickets.js";
 import { SYSTEM_AUDIT_ACTOR, type AuditLog } from "./audit-log.js";
 import { sanitizeText } from "./clarifications.js";
 import { ApiError, notFound } from "./errors.js";
@@ -20,7 +22,8 @@ import { uuidv7 } from "./ids.js";
  *   Auslöser-Zustand in `<dataDir>/projects/<id>/automation-runs.json` (das SDK kennt beides nicht).
  * - Die Ausgabe ist fremder Text: Secrets werden zuerst geschwärzt, dann entschärft und gekürzt. Sie gelangt nie in einen Prompt.
  *   Unlesbares oder nicht Ausgeführtes (Zeitlimit, gesperrtes Netz) ist nie „0 Befunde“, sondern „nicht ausgeführt“ mit Grund.
- * - Parser, Befunde und Tickets folgen in Baustein B; hier legt der Auswerter des Typs nur die gekürzte Rohausgabe ab.
+ * - Baustein B: Der Typ `audit` liest die ungekürzte, geschwärzte Ausgabe mit dem Parser des Formats (`audit-parsers.ts`; unlesbar oder
+ *   abgeschnitten = Fehler, nie „0 Befunde“) und legt über `audit-tickets.ts` Tickets an (nur bei `automations.audit.createTickets`).
  * - Ein Auslöser gilt erst nach erfolgreicher Übergabe als abgearbeitet; Wiederholungen sind zeitbasiert.
  */
 
@@ -33,9 +36,9 @@ export const SCHEDULE_INTERVALS = ["daily", "weekly"] as const;
 export type ScheduleInterval = (typeof SCHEDULE_INTERVALS)[number];
 export const INTERVAL_MS: Readonly<Record<ScheduleInterval, number>> = { daily: 24 * 3_600_000, weekly: 7 * 24 * 3_600_000 };
 
-/** Formate der Ausgabe (die Parser kommen mit Baustein B; hier wird das Format nur gemerkt) */
-export const AUTOMATION_FORMATS = ["composer-audit", "npm-audit", "osv"] as const;
-export type AutomationFormat = (typeof AUTOMATION_FORMATS)[number];
+/** Formate der Ausgabe: je Format ein Parser in `audit-parsers.ts` (die Typprüfung dort verlangt für jedes Format einen) */
+export const AUTOMATION_FORMATS = AUDIT_FORMATS;
+export type AutomationFormat = AuditFormat;
 
 export const MAX_NAME = 80;
 export const MAX_COMMAND = 1000;
@@ -86,6 +89,10 @@ export interface Evaluation {
   /** Gekürzte, entschärfte Rohausgabe */
   output: string;
   outputTruncated: boolean;
+  /** Typ `audit`: die gelesenen Befunde (nur im Arbeitsspeicher für die Aktionen; gespeichert werden Zahlen und eine gekürzte Liste) */
+  findings?: Finding[];
+  /** Typ `audit`: Befunde, die der Parser über seiner Obergrenze verworfen hat */
+  dropped?: number;
 }
 
 /** Die Registry: ein Typ besteht aus erlaubten Auslösern, der Beschreibung des Schritts und einem Auswerter. */
@@ -93,8 +100,8 @@ export interface AutomationType {
   id: string;
   triggers: readonly AutomationTrigger[];
   step: { defaultTimeoutMinutes: number; env: "none" };
-  /** Setzt die rohe Ausgabe in ein Ergebnis um. `redact` schwärzt Secrets und läuft vor dem Kürzen. */
-  evaluate(raw: RawResult, helpers: { redact: (text: string) => string }): Evaluation;
+  /** Setzt die rohe Ausgabe in ein Ergebnis um. `redact` schwärzt Secrets und läuft vor dem Kürzen und vor dem Parser. */
+  evaluate(raw: RawResult, helpers: { redact: (text: string) => string; format: AutomationFormat }): Evaluation;
 }
 
 /** Schwärzen, entschärfen, kürzen (in dieser Reihenfolge, damit ein halbes Token nie übrig bleibt) */
@@ -109,7 +116,7 @@ export function clipOutput(text: string, redact: (t: string) => string): { text:
  * Baustein A: Die Ausgabe wird nie als „0 Befunde“ gelesen. Zeitlimit und gesperrtes Netz sind „nicht ausgeführt“, ein Exit-Code ≠ 0 mit
  * Ausgabe ist normal (die Werkzeuge melden Befunde so), ein Exit-Code ≠ 0 ohne Ausgabe ist ein Fehler.
  */
-function evaluateRaw(raw: RawResult, helpers: { redact: (text: string) => string }): Evaluation {
+export function evaluateRaw(raw: RawResult, helpers: { redact: (text: string) => string }): Evaluation {
   const clipped = clipOutput(raw.output, helpers.redact);
   const base = { exitCode: raw.exitCode, durationMs: raw.durationMs, output: clipped.text, outputTruncated: clipped.truncated || raw.truncated };
   if (raw.hints.includes("network")) return { ...base, status: "not-run", reason: "Netz der Sandbox gesperrt oder Datenbank des Werkzeugs nicht erreichbar" };
@@ -119,8 +126,22 @@ function evaluateRaw(raw: RawResult, helpers: { redact: (text: string) => string
   return { ...base, status: "ok" };
 }
 
+/**
+ * Baustein B: Auswertung des Typs `audit`. Gelesen wird die ungekürzte, geschwärzte Rohausgabe (nicht der gespeicherte, gekürzte Text).
+ * Unlesbare Ausgabe ist ein Fehler. Hat der Worker die Ausgabe abgeschnitten, ist der Lauf ebenfalls ein Fehler: Eine unvollständige Liste
+ * würde sonst fehlende Befunde als „behoben“ lesen.
+ */
+function evaluateAudit(raw: RawResult, helpers: { redact: (text: string) => string; format: AutomationFormat }): Evaluation {
+  const base = evaluateRaw(raw, helpers);
+  if (base.status !== "ok") return base;
+  if (raw.truncated) return { ...base, status: "error", reason: "Die Ausgabe wurde abgeschnitten; eine unvollständige Befundliste wird nicht ausgewertet" };
+  const parsed = parseAudit(helpers.format, helpers.redact(raw.output));
+  if (!parsed.ok) return { ...base, status: "error", reason: parsed.reason };
+  return { ...base, findings: parsed.findings, dropped: parsed.dropped };
+}
+
 export const AUTOMATION_TYPES: Readonly<Record<string, AutomationType>> = {
-  audit: { id: "audit", triggers: ["schedule", "after-merge"], step: { defaultTimeoutMinutes: 10, env: "none" }, evaluate: evaluateRaw },
+  audit: { id: "audit", triggers: ["schedule", "after-merge"], step: { defaultTimeoutMinutes: 10, env: "none" }, evaluate: evaluateAudit },
 };
 export const AUTOMATION_TYPE_IDS = Object.keys(AUTOMATION_TYPES);
 
@@ -207,9 +228,50 @@ export interface AutomationRun {
   output: string;
   outputTruncated: boolean;
   finishedAt: string;
+  /** Typ `audit` (Baustein B): die Befunde, höchster Schweregrad zuerst, auf `MAX_RUN_FINDINGS` gekürzt (Liste, wie `AutomationRunView.findings` der Web-UI) */
+  findings?: Finding[];
+  /** Typ `audit`: Zahl aller Befunde (auch der gekürzten), insgesamt und nach Schweregrad */
+  findingCounts?: { total: number; bySeverity: Record<Severity, number> };
+  ticketsCreated?: number;
+  ticketsUpdated?: number;
+  ticketsResolved?: number;
+  /** Befunde ohne Ticket: über der Obergrenze je Lauf, unter dem Mindest-Schweregrad */
+  skipped?: { overCap: number; belowMin: number };
+  /** Feste Vermerke zum Lauf (z. B. kein Tracker) */
+  notes?: string[];
 }
 
-const runSchema = z.object({
+/** Höchstzahl der Befunde, die ein Lauf im Protokoll behält */
+export const MAX_RUN_FINDINGS = 50;
+
+const findingSchema = z.object({
+  package: z.string(),
+  version: z.string(),
+  severity: z.enum(SEVERITIES),
+  advisoryId: z.string(),
+  fixedVersion: z.string().optional(),
+  path: z.string().optional(),
+  title: z.string().optional(),
+  note: z.string().optional(),
+});
+
+const findingCountsSchema = z.object({ total: z.number().int(), bySeverity: z.record(z.enum(SEVERITIES), z.number().int()) as unknown as z.ZodType<Record<Severity, number>> });
+
+/** Ältere Form (`findings` = Zahlen-Objekt, `findingList` = Liste) wird auf `findingCounts`/`findings` abgebildet */
+function migrateRun(raw: unknown): unknown {
+  if (typeof raw !== "object" || raw === null) return raw;
+  const r = { ...(raw as Record<string, unknown>) };
+  const oldCounts = typeof r.findings === "object" && r.findings !== null && !Array.isArray(r.findings);
+  if ("findingList" in r || oldCounts) {
+    if (oldCounts && r.findingCounts === undefined) r.findingCounts = r.findings;
+    if (Array.isArray(r.findingList)) r.findings = r.findingList;
+    else if (oldCounts) delete r.findings;
+    delete r.findingList;
+  }
+  return r;
+}
+
+const runSchema = z.preprocess(migrateRun, z.object({
   id: z.string(),
   automationId: z.string(),
   trigger: z.enum(["schedule", "after-merge", "manual"]),
@@ -220,7 +282,15 @@ const runSchema = z.object({
   output: z.string(),
   outputTruncated: z.boolean(),
   finishedAt: z.string(),
-});
+  // Baustein B: optional, damit Läufe aus Baustein A lesbar bleiben
+  findings: z.array(findingSchema).optional(),
+  findingCounts: findingCountsSchema.optional(),
+  ticketsCreated: z.number().int().optional(),
+  ticketsUpdated: z.number().int().optional(),
+  ticketsResolved: z.number().int().optional(),
+  skipped: z.object({ overCap: z.number().int(), belowMin: z.number().int() }).optional(),
+  notes: z.array(z.string()).optional(),
+}));
 
 /** Zustand der Auslöser je Automatisierung (in der Datei, nicht im Arbeitsspeicher: neustartfest und doppelstartsicher) */
 export interface TriggerState {
@@ -386,6 +456,10 @@ export interface AutomationsDeps {
   enabled: (projectId: Id) => boolean;
   /** `automations.timeoutMinutes`: Obergrenze des Zeitlimits */
   maxTimeoutMinutes: (projectId: Id) => number;
+  /** Tickets aus Befunden (Baustein B); ohne: Befunde nur im Lauf-Protokoll */
+  tickets?: Pick<AuditTickets, "apply" | "forget">;
+  /** Einstellungen `automations.audit.*` des Projekts */
+  auditSettings?: (projectId: Id) => AuditTicketSettings;
   /** Schwärzt bekannte Secrets und Token-Muster */
   redact: (text: string) => string;
   now: () => Date;
@@ -494,6 +568,7 @@ export class Automations {
       const { [id]: _gone, ...state } = file.state;
       return { file: { runs: file.runs.filter((r) => r.automationId !== id), state }, result: undefined };
     });
+    await this.deps.tickets?.forget(projectId, id);
     return removed;
   }
 
@@ -635,13 +710,29 @@ export class Automations {
       return undefined;
     }
     const type = AUTOMATION_TYPES[automation.type] as AutomationType;
-    const evaluation = type.evaluate(parsed.data, { redact: this.deps.redact });
+    const evaluation = type.evaluate(parsed.data, { redact: this.deps.redact, format: automation.format });
+    // Wiederholung derselben Meldung: nichts noch einmal tun (keine zweiten Tickets, Kommentare oder Audit-Einträge)
+    if ((await this.deps.store.runsFile(projectId)).runs.some((r) => r.id === runId)) return evaluation;
+    let tickets: TicketResult | undefined;
+    if (evaluation.status === "ok" && evaluation.findings !== undefined) {
+      try {
+        tickets = this.deps.tickets && this.deps.auditSettings
+          ? await this.deps.tickets.apply({ projectId, automation: { id: automation.id, name: automation.name }, runId, findings: evaluation.findings, dropped: evaluation.dropped ?? 0, settings: this.deps.auditSettings(projectId) })
+          : { ...EMPTY_TICKET_RESULT, notes: ["Tickets sind nicht verdrahtet; die Befunde stehen nur im Lauf-Protokoll"] };
+      } catch (error) {
+        // Fehler gehen an den Aufrufer; der Auslöser bleibt stehen (zeitbasierte Wiederholung). Schon angelegte Tickets bleiben zugeordnet.
+        await this.failed(projectId, automationId, "Tickets konnten nicht angelegt werden");
+        throw error;
+      }
+    }
     const finishedAt = this.deps.now().toISOString();
+    const { findings: found, dropped: _dropped, ...stored0 } = evaluation;
+    const audit = found === undefined ? {} : this.auditFields(found, tickets);
     const stored = await this.deps.store.updateRuns(projectId, (file) => {
       if (file.runs.some((r) => r.id === runId)) return { result: false }; // Wiederholung: kein zweiter Eintrag, kein zweites Zählen
       const own = file.state[automationId] ?? {};
       const trigger = own.claimed?.trigger ?? "manual";
-      const run: AutomationRun = { id: runId, automationId, trigger, ...evaluation, finishedAt };
+      const run: AutomationRun = { id: runId, automationId, trigger, ...stored0, ...audit, finishedAt };
       const { claimed, ...rest } = own;
       let next: TriggerState;
       if (evaluation.status === "ok") {
@@ -668,8 +759,37 @@ export class Automations {
         result: evaluation.status === "ok" ? "ok" : "failed",
         detail: `name=${shortCommand(automation.name, this.deps.redact, 60)}; type=${automation.type}; status=${evaluation.status}; exit=${evaluation.exitCode ?? "-"}; ms=${evaluation.durationMs}`,
       });
+      if (tickets && (tickets.created > 0 || tickets.updated > 0 || tickets.resolved > 0)) {
+        // Nur Zahlen, nie Titel oder Text; `ticket.create` schreibt die Hülle des Trackers selbst
+        await this.deps.audit.record({
+          actor: SYSTEM_AUDIT_ACTOR,
+          action: "automation.tickets",
+          projectId,
+          target: { type: "automation", id: automationId },
+          result: "ok",
+          detail: `findings=${found?.length ?? 0}; created=${tickets.created}; updated=${tickets.updated}; resolved=${tickets.resolved}; overCap=${tickets.overCap}; belowMin=${tickets.belowMin}`,
+        });
+      }
     }
     return evaluation;
+  }
+
+  /** Zahlen und gekürzte Liste für den Lauf (Baustein B) */
+  private auditFields(found: readonly Finding[], tickets: TicketResult | undefined): Partial<AutomationRun> {
+    const sorted = [...found].sort((a, b) => severityRank(b.severity) - severityRank(a.severity));
+    return {
+      findings: sorted.slice(0, MAX_RUN_FINDINGS),
+      findingCounts: { total: found.length, bySeverity: countBySeverity(found) },
+      ...(tickets
+        ? {
+            ticketsCreated: tickets.created,
+            ticketsUpdated: tickets.updated,
+            ticketsResolved: tickets.resolved,
+            skipped: { overCap: tickets.overCap, belowMin: tickets.belowMin },
+            ...(tickets.notes.length > 0 ? { notes: tickets.notes.slice(0, 10) } : {}),
+          }
+        : {}),
+    };
   }
 
   /** Lauf gescheitert, überholt oder verworfen: der Auslöser bleibt stehen (zeitbasierte Wiederholung), nach `MAX_ATTEMPTS` Versuchen ist er abgearbeitet */
