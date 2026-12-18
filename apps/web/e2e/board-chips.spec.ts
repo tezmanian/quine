@@ -58,13 +58,19 @@ test("Chips der Board-Karte liegen bei schmaler Breite innerhalb der Karte", asy
  * Misst Karte und Chips in einem einzigen Aufruf (ein Layoutstand). Getrennte boundingBox-Aufrufe
  * vergleichen sonst Werte vor und nach einem Scroll des Boards. Fehlendes/leeres Element: klarer Fehlertext.
  */
-async function measure(card: Locator, name: string): Promise<{ card: { right: number; width: number; height: number }; chips: { right: number }[] }> {
+type Box = { right: number; width: number; height: number };
+
+async function measure(card: Locator, name: string): Promise<{ card: Box; chips: Box[] }> {
   const m = await card.evaluate((el) => {
-    const c = el.getBoundingClientRect();
+    const box = (r: DOMRect) => ({ right: r.right, width: r.width, height: r.height });
     const row = el.querySelector('[data-testid="card-chip-row"]');
-    const chips = row ? [...row.children].map((x) => x.getBoundingClientRect()) : [];
-    return { card: { right: c.right, width: c.width, height: c.height }, chips: chips.map((r) => ({ right: r.right, width: r.width })) };
+    const chips = row ? [...row.children].map((x) => box(x.getBoundingClientRect())) : [];
+    return { card: box(el.getBoundingClientRect()), chips };
   });
   if (m.card.width === 0 || m.card.height === 0) throw new Error(`Keine Größe für ${name} – Element nicht sichtbar/gerendert`);
+  // Ein Chip mit Größe 0 (z. B. nach einem Re-Render ausgeblendet) hätte right = 0 und bestünde die Prüfung still.
+  for (const [i, chip] of m.chips.entries()) {
+    if (chip.width === 0 || chip.height === 0) throw new Error(`Keine Größe für Chip ${i} von ${name} – Element nicht sichtbar/gerendert`);
+  }
   return m;
 }
