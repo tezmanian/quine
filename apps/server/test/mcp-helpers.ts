@@ -25,7 +25,7 @@ export interface McpHarness {
 }
 
 /** Server mit auth-Plugin, drei Benutzern (admin, member, viewer) und eingeschaltetem MCP-Zugang. */
-export async function mcpSetup(options: SetupOptions = {}, enabled = true): Promise<McpHarness> {
+export async function mcpSetup(options: SetupOptions = {}, enabled = true, now?: () => number): Promise<McpHarness> {
   const h = await setup({ auth: { allowedUsers: ["ada", "bob", "carol"] }, env: { QUINE_BOOTSTRAP_ADMIN: "ada" }, ...options });
   Object.assign(authFakeState().accounts, {
     ada: { subject: "1", login: "ada" },
@@ -40,7 +40,7 @@ export async function mcpSetup(options: SetupOptions = {}, enabled = true): Prom
   const bob = await person("bob");
   const carol = await person("carol");
   await h.quine.storage.auth?.users.update(bob.id, { role: "member" });
-  const mcp = createMcpApp(h.quine);
+  const mcp = createMcpApp(h.quine, now);
   let rpcId = 0;
   const rpc: McpHarness["rpc"] = async (token, method, params, headers = {}) => {
     const res = await mcp.request("/mcp", {

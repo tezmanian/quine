@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { TASK_STATUSES } from "@quine/core";
 import type { Logger, Project, Task } from "@quine/plugin-sdk";
 import { MAX_ISSUE_BODY, TRUNCATED_NOTE, priorityFromLabels, taskFromIssue, trackerProjectFromRepoUrl } from "../src/intake.js";
@@ -9,7 +9,7 @@ import { latestTaskFor, mapBlockers } from "../src/dependencies.js";
 import { pullRequestTitle } from "../src/pull-requests.js";
 import { TicketStatusSync } from "../src/ticket-status-sync.js";
 import { MAX_REASON, approvalNote, hasQuineMarker, latestAddedBy, latestAddedAfter, mayDecide, parseApprovers, parseRequesters, pickDecision, rejectionReason, statusLabelMatches } from "../src/ticket-decision.js";
-import { ofType, pushResult, setup, sleep, tempDir, type FakeIssue, type Harness } from "./helpers.js";
+import { ofType, pushResult, setup, setupShared, sleep, tempDir, type FakeIssue, type Harness } from "./helpers.js";
 
 const TRACKER = "@quine/plugin-tracker-fake";
 const REPO = "https://example.test/acme/widgets";
@@ -643,20 +643,39 @@ describe("Ticket-Annahme: Fehler und Sonderfälle", () => {
   it("start() fragt alle QUINE_INTAKE_POLL_MS ab, stop() hört auf; 0 startet keinen Timer", async () => {
     const h = await setup({ config: { intakePollMs: 25 } });
     await trackerProject(h);
-    h.quine.intake.start();
-    await sleep(120);
-    await h.quine.intake.stop();
-    const count = listCalls(h).length;
-    expect(count).toBeGreaterThanOrEqual(2);
-    await sleep(80);
-    expect(listCalls(h)).toHaveLength(count);
-
     const off = await setup({ config: { intakePollMs: 0 } });
     await trackerProject(off);
-    off.quine.intake.start();
-    await sleep(80);
-    expect(listCalls(off)).toEqual([]);
-    expect(off.quine.config.intakePollMs).toBe(0);
+    // Nur die Intervall-Timer werden gefälscht; Datenbank und I/O bleiben echt.
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const nextTick = async (): Promise<void> => {
+        const before = listCalls(h).length;
+        vi.advanceTimersByTime(25);
+        for (let i = 0; i < 2000 && listCalls(h).length === before; i++) await new Promise<void>((r) => setImmediate(r));
+        expect(listCalls(h).length).toBeGreaterThan(before);
+        await h.quine.intake.idle();
+        // Läuft die Abfrage noch, würde der nächste Tick an ihr hängen; also ausklingen lassen.
+        for (let i = 0; i < 200; i++) await new Promise<void>((r) => setImmediate(r));
+      };
+      h.quine.intake.start();
+      await nextTick();
+      await nextTick();
+      await h.quine.intake.stop();
+      const count = listCalls(h).length;
+      expect(count).toBeGreaterThanOrEqual(2);
+      vi.advanceTimersByTime(80);
+      await h.quine.intake.idle();
+      expect(listCalls(h)).toHaveLength(count);
+
+      off.quine.intake.start();
+      expect(vi.getTimerCount()).toBe(0);
+      vi.advanceTimersByTime(80);
+      await off.quine.intake.idle();
+      expect(listCalls(off)).toEqual([]);
+      expect(off.quine.config.intakePollMs).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -686,25 +705,34 @@ const ABLEHNEN = "quine:ablehnen";
 const at = (offsetMs: number): string => new Date(Date.now() + offsetMs).toISOString();
 const labelEvent = (label: string, actor: string, offsetMs: number, action: "added" | "removed" = "added") => ({ label, actor, action, at: at(offsetMs) });
 const comment = (id: number, author: string, offsetMs: number, body: string) => ({ id: String(id), author, body, createdAt: at(offsetMs) });
-const setLabels = (h: Harness, ...labels: string[]): void => {
-  const i = h.tracker.issues[0];
+const idOf = (n: number): string => `acme/widgets#${n}`;
+/** Wie `setLabels`/`setEvents`/`setComments`, aber für Issue `n` (Tests, die sich einen Server teilen, nehmen je Test ein eigenes Issue). */
+const setLabelsOf = (h: Harness, n: number, ...labels: string[]): void => {
+  const i = h.tracker.issues.find((x) => x.externalId === idOf(n));
   if (i) i.labels = ["quine", ...labels];
 };
-const setEvents = (h: Harness, events: ReturnType<typeof labelEvent>[]): void => {
-  (h.tracker.labelEvents ??= {})[ID] = events;
+const setEventsOf = (h: Harness, n: number, events: ReturnType<typeof labelEvent>[]): void => {
+  (h.tracker.labelEvents ??= {})[idOf(n)] = events;
 };
-const setComments = (h: Harness, comments: ReturnType<typeof comment>[]): void => {
-  (h.tracker.comments ??= {})[ID] = comments;
+const setCommentsOf = (h: Harness, n: number, comments: ReturnType<typeof comment>[]): void => {
+  (h.tracker.comments ??= {})[idOf(n)] = comments;
 };
+const setLabels = (h: Harness, ...labels: string[]): void => setLabelsOf(h, 1, ...labels);
+const setEvents = (h: Harness, events: ReturnType<typeof labelEvent>[]): void => setEventsOf(h, 1, events);
+const setComments = (h: Harness, comments: ReturnType<typeof comment>[]): void => setCommentsOf(h, 1, comments);
 const approvalOf = async (h: Harness, taskId: string) => (await h.quine.storage.plans.get(await planId(h, taskId)))?.approval;
 const settledStatuses = (h: Harness, from: number): unknown[] => h.tracker.calls.slice(from).filter((c) => c["method"] === "setStatus").map((c) => c["status"]);
 
 /** Ein Tracker-Issue, dessen Aufgabe auf Freigabe wartet; der Plan-Kommentar ist gesendet. */
 async function awaiting(h: Harness, over: Record<string, unknown> = {}): Promise<{ project: Project; task: Task; plan: string }> {
-  const project = await trackerProject(h, over);
-  h.tracker.issues.push(issue(1));
+  return awaitingIssue(h, await trackerProject(h, over), 1);
+}
+
+/** Wie `awaiting` für Issue `n` in einem schon angelegten Projekt (geteilter Server: Aufbau einmal je Block, je Test ein eigenes Issue). */
+async function awaitingIssue(h: Harness, project: Project, n: number): Promise<{ project: Project; task: Task; plan: string }> {
+  h.tracker.issues.push(issue(n));
   await h.quine.intake.pollOnce();
-  const [task] = await tasksOf(h, project.id);
+  const task = (await tasksOf(h, project.id)).find((t) => t.source.externalId === idOf(n));
   if (!task) throw new Error("keine Aufgabe");
   await h.planned(task.id);
   await settle(h);
@@ -822,38 +850,6 @@ describe("Freigabe per Label: freigeben", () => {
     expect(ofType(h.events, "task.status").map((e) => e.status).slice(-2)).toEqual(["approved", "queued"]);
   });
 
-  it("ein Label von vor dem Plan zählt nicht und wird entfernt (setStatus mit dem aktuellen Status)", async () => {
-    const h = await setup();
-    const { task } = await awaiting(h);
-    setLabels(h, FREIGEBEN);
-    setEvents(h, [labelEvent(FREIGEBEN, "alice", -60_000)]);
-    const from = h.tracker.calls.length;
-    await h.quine.intake.pollOnce();
-    expect(await approvalOf(h, task.id)).toBeUndefined();
-    expect((await h.getTask(task.id)).status).toBe("awaiting-approval");
-    expect(settledStatuses(h, from)).toEqual(["awaiting-approval"]);
-  });
-
-  it("entfernte Labels (removed) zählen nicht", async () => {
-    const h = await setup();
-    const { task } = await awaiting(h);
-    setLabels(h, FREIGEBEN);
-    setEvents(h, [labelEvent(FREIGEBEN, "alice", 10_000), labelEvent(FREIGEBEN, "alice", 20_000, "removed")]);
-    await h.quine.intake.pollOnce();
-    expect(await approvalOf(h, task.id)).toBeUndefined();
-    expect(settledStatuses(h, 0).at(-1)).toBe("awaiting-approval");
-  });
-
-  it("ein gefälschter Markierungs-Kommentar vor dem echten Plan ändert nichts: der Zeitpunkt kommt aus dem Server", async () => {
-    const h = await setup();
-    const { task, plan } = await awaiting(h);
-    setComments(h, [comment(1, "mallory", -120_000, `Hallo <!-- quine:plan task=${task.id} plan=${plan} -->`)]);
-    setLabels(h, FREIGEBEN);
-    setEvents(h, [labelEvent(FREIGEBEN, "mallory", -60_000)]); // nach dem gefälschten Kommentar, vor dem echten Plan
-    await h.quine.intake.pollOnce();
-    expect(await approvalOf(h, task.id)).toBeUndefined();
-  });
-
   it("ältere Pläne ohne gemerkten Zeitpunkt: ein Label von davor entscheidet nichts und wird entfernt; der Plan-Kommentar wird nachgeholt", async () => {
     const dataDir = tempDir();
     const config = { dataDir, dbPath: join(dataDir, "quine.db") };
@@ -887,6 +883,58 @@ describe("Freigabe per Label: freigeben", () => {
     await h.quine.intake.pollOnce();
     expect(errors(h)).toEqual([]);
     expect((await approvalOf(h, task.id))?.by).toBe("web");
+  });
+});
+
+/** Drei Tests ohne gültige Freigabe teilen sich einen Server und ein Projekt (Aufbau einmal); je Test ein eigenes Issue. */
+describe("Freigabe per Label: Label ohne gültigen Zeitpunkt", () => {
+  let shared: Awaited<ReturnType<typeof setupShared>>;
+  let h: Harness;
+  let project: Project;
+  let n = 0;
+  beforeAll(async () => {
+    shared = await setupShared();
+    h = shared.h;
+    project = await trackerProject(h);
+  });
+  afterAll(async () => {
+    await shared.dispose();
+  });
+  beforeEach(() => {
+    // Zustand der früheren Tests zurücksetzen: keine Labels, Ereignisse oder Kommentare an alten Issues.
+    for (const i of h.tracker.issues) i.labels = ["quine"];
+    h.tracker.labelEvents = {};
+    h.tracker.comments = {};
+  });
+
+  it("ein Label von vor dem Plan zählt nicht und wird entfernt (setStatus mit dem aktuellen Status)", async () => {
+    const { task } = await awaitingIssue(h, project, ++n);
+    setLabelsOf(h, n, FREIGEBEN);
+    setEventsOf(h, n, [labelEvent(FREIGEBEN, "alice", -60_000)]);
+    const from = h.tracker.calls.length;
+    await h.quine.intake.pollOnce();
+    expect(await approvalOf(h, task.id)).toBeUndefined();
+    expect((await h.getTask(task.id)).status).toBe("awaiting-approval");
+    expect(settledStatuses(h, from)).toEqual(["awaiting-approval"]);
+  });
+
+  it("entfernte Labels (removed) zählen nicht", async () => {
+    const { task } = await awaitingIssue(h, project, ++n);
+    const from = h.tracker.calls.length;
+    setLabelsOf(h, n, FREIGEBEN);
+    setEventsOf(h, n, [labelEvent(FREIGEBEN, "alice", 10_000), labelEvent(FREIGEBEN, "alice", 20_000, "removed")]);
+    await h.quine.intake.pollOnce();
+    expect(await approvalOf(h, task.id)).toBeUndefined();
+    expect(settledStatuses(h, from).at(-1)).toBe("awaiting-approval");
+  });
+
+  it("ein gefälschter Markierungs-Kommentar vor dem echten Plan ändert nichts: der Zeitpunkt kommt aus dem Server", async () => {
+    const { task, plan } = await awaitingIssue(h, project, ++n);
+    setCommentsOf(h, n, [comment(1, "mallory", -120_000, `Hallo <!-- quine:plan task=${task.id} plan=${plan} -->`)]);
+    setLabelsOf(h, n, FREIGEBEN);
+    setEventsOf(h, n, [labelEvent(FREIGEBEN, "mallory", -60_000)]); // nach dem gefälschten Kommentar, vor dem echten Plan
+    await h.quine.intake.pollOnce();
+    expect(await approvalOf(h, task.id)).toBeUndefined();
   });
 });
 
@@ -2506,6 +2554,35 @@ describe("Ticket-Annahme: Abgleich der Status-Labels", () => {
 
 const PAUSE = "quine:pause";
 
+describe("Pause per Label quine:pause: Web-Pause", () => {
+  // Ein Test mit Aufbau in beforeAll: nimmt den Aufbau aus der Testdauer, spart aber nichts (es gibt nur diesen Test im Block).
+  // Der Ausreißer von 30 s entstand unter Last des CI-Runners; ohne Last braucht der Test samt Aufbau etwa 0,2 s.
+  let shared: Awaited<ReturnType<typeof setupShared>>;
+  let h: Harness;
+  let project: Project;
+  beforeAll(async () => {
+    shared = await setupShared();
+    h = shared.h;
+    project = await trackerProject(h);
+  });
+  afterAll(async () => {
+    await shared.dispose();
+  });
+
+  it("Web-Pause bleibt trotz fehlendem Label", async () => {
+    const { task } = await awaitingIssue(h, project, 1);
+    expect((await h.api("POST", `/api/tasks/${task.id}/pause`)).status).toBe(200);
+    setLabels(h);
+    await h.quine.intake.pollOnce();
+    await settle(h);
+    expect(h.quine.taskPauses.get(task.id)?.via).toBe("web");
+    setLabels(h, PAUSE);
+    setEvents(h, [labelEvent(PAUSE, "alice", -1000)]);
+    await h.quine.intake.pollOnce();
+    expect(h.quine.taskPauses.get(task.id)?.via).toBe("web");
+  });
+});
+
 describe("Pause per Label quine:pause", () => {
   it("Label setzt die Pause (Urheber github:<login>), Entfernen setzt fort; Quine entfernt das Label nie", async () => {
     const h = await setup();
@@ -2536,20 +2613,6 @@ describe("Pause per Label quine:pause", () => {
     await settle(h);
     expect(h.quine.taskPauses.isPaused(task.id)).toBe(false);
     expect(bodies(h).filter((b) => b.includes("darf nicht pausieren"))).toHaveLength(1);
-  });
-
-  it("Web-Pause bleibt trotz fehlendem Label", async () => {
-    const h = await setup();
-    const { task } = await awaiting(h);
-    expect((await h.api("POST", `/api/tasks/${task.id}/pause`)).status).toBe(200);
-    setLabels(h);
-    await h.quine.intake.pollOnce();
-    await settle(h);
-    expect(h.quine.taskPauses.get(task.id)?.via).toBe("web");
-    setLabels(h, PAUSE);
-    setEvents(h, [labelEvent(PAUSE, "alice", -1000)]);
-    await h.quine.intake.pollOnce();
-    expect(h.quine.taskPauses.get(task.id)?.via).toBe("web");
   });
 });
 

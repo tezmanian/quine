@@ -360,8 +360,13 @@ describe("Zählung: saubere Merges (fix.freeCleanMerges)", () => {
   it("aus (Standard): saubere Läufe zählen, nach 6 Läufen kommt die Obergrenze", async () => {
     const h = await setup({ scmWithChecks: true });
     const { t, pr } = await inReview(h);
+    // Vier frühere saubere Läufe stehen direkt im Zustand (wie nach vier gezählten Läufen); die letzten zwei laufen komplett durch.
+    await h.quine.ci.updateTask(t.id, (s) => {
+      s.fixRuns = 4;
+      s.runsByKind.conflict = 4;
+    });
     let head = SHA1;
-    for (let i = 2; i <= 7; i++) {
+    for (let i = 2; i <= 3; i++) {
       mergeable(h, pr, false);
       await poll(h);
       const claim = await h.claim({ kinds: ["build"] });

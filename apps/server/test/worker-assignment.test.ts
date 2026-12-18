@@ -1,8 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { SettingsService, WORKER_ASSIGN_STALE_MS, parseAllowedWorkers, type SettingsView } from "../src/settings.js";
-import { setup, sleep, tempDir, type Harness } from "./helpers.js";
+import { setup, tempDir, type Harness } from "./helpers.js";
 
-vi.setConfig({ testTimeout: 60_000 });
+// Zeitabhängige Tests lassen nur die Uhr (Date) laufen: `vi.advanceTimersByTime` statt echter Wartezeit (auch die Storage-Plugins lesen `Date`).
+const fakeClock = () => vi.useFakeTimers({ toFake: ["Date"] });
+afterEach(() => vi.useRealTimers());
 
 type ErrorReply = { error: { code: string; message: string } };
 const allow = (h: Harness, projectId: string, workers: string | null) => h.api<ErrorReply>("PATCH", `/api/projects/${projectId}/settings`, { "workers.allowed": workers });
@@ -72,6 +74,7 @@ describe("claim mit workers.allowed", () => {
   });
 
   it("fälliger Job wird für den falschen Worker ohne Versuch zurückgestellt, blockiert andere Projekte nicht und geht später an den erlaubten Worker", async () => {
+    fakeClock();
     const h = await setup({ config: { retryDelayMs: 10, resumeDelayMs: 10 } });
     const a = await h.project({ name: "A" });
     const b = await h.project({ name: "B" });
@@ -84,7 +87,7 @@ describe("claim mit workers.allowed", () => {
     await h.worker(`/jobs/${first?.job.id}/fail`, { lockToken: first?.job.lockToken, error: "kaputt" });
     await allow(h, a.id, "w2");
     await h.task(b.id, { title: "b" });
-    await sleep(300);
+    vi.advanceTimersByTime(300);
     const runBefore = await h.getRun(first?.run.id as string);
     expect(runBefore.status).toBe("queued");
     expect(runBefore.summary).toBe("kaputt");
@@ -100,7 +103,7 @@ describe("claim mit workers.allowed", () => {
     expect((await h.quine.storage.jobs.get(first?.job.id as string))?.status).toBe("done");
     expect((await h.getTask(ta.id)).status).toBe("planning");
     expect((await claimAs(h, "w2"))).toBeUndefined(); // noch in der Frist des Zurückstellens
-    await sleep(5_400);
+    vi.advanceTimersByTime(5_400);
     const again = await claimAs(h, "w2", { agent: "agent-w2" });
     expect(again?.task.id).toBe(ta.id);
     // Wiederaufnahme auf anderem Worker: derselbe Lauf, neuer Job (das Zurückstellen hat nichts gezählt: erster echter Versuch), Agent neu gesetzt
@@ -113,6 +116,7 @@ describe("claim mit workers.allowed", () => {
   });
 
   it("zwei zugewiesene Projekte mit fälligen Wiederholungs-Jobs: jeder Worker bekommt den eigenen Job", async () => {
+    fakeClock();
     const h = await setup({ config: { retryDelayMs: 10, resumeDelayMs: 10 } });
     const a = await h.project({ name: "A" });
     const b = await h.project({ name: "B" });
@@ -124,10 +128,10 @@ describe("claim mit workers.allowed", () => {
     }
     await allow(h, a.id, "w1");
     await allow(h, b.id, "w2");
-    await sleep(300);
+    vi.advanceTimersByTime(300);
     expect((await claimAs(h, "w2"))?.task.id).toBe(tb.id);
     // w2 hat A beim Durchsehen für 5 s zurückgestellt (Frist des Zurückstellens); danach bekommt w1 seinen Job.
-    await sleep(5_400);
+    vi.advanceTimersByTime(5_400);
     expect((await claimAs(h, "w1"))?.task.id).toBe(ta.id);
   });
 });
