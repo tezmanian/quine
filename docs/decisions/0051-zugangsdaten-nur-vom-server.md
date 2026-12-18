@@ -104,7 +104,7 @@ Die Worker-ID (`QUINE_WORKER_ID`) bindet das Token: Ein Token je Worker gilt nur
 ### 7. Rückwärtsverträglichkeit
 
 - Ältere Worker und Server laufen unverändert weiter: Der Worker meldet eine neue Fähigkeit (z. B. `job-secrets`); ohne sie gibt der Server nichts Neues aus. Ältere Server ignorieren neue Felder im Worker (wie bei 0048).
-- Bestehende Installationen mit `.env` laufen ohne Änderung. Die neue Strenge (Rückfall aus, https-Pflicht für Ausgabe, nur Token je Worker) ist **Standard aus**.
+- Bestehende Installationen mit `.env` laufen ohne Änderung. Die neue Strenge (Rückfall aus, nur Token je Worker) ist **Standard aus**. Die https-Pflicht für die Ausgabe von Zugangsdaten außerhalb von Loopback/Compose-Netz (0048 2c, Abschnitt 3) gehört nicht dazu: Sie gilt immer und ist nicht abschaltbar; per http gibt es weiterhin nichts.
 - Das gemeinsame `QUINE_WORKER_TOKEN` bleibt gültig.
 
 ## Bausteine
