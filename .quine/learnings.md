@@ -152,7 +152,7 @@ When resetting or restoring agent-touched files (e.g. .claude/agents), compare a
 
 ### scope-filter-keeps-open-findings
 - Rollen: implementer, reviewer
-- Pfad: apps/server/src/**, apps/worker/src/**
+- Pfad: apps/server/src/review-agent.ts, apps/worker/src/changed-lines.ts
 - Seit: 2026-12-18
 - Belege: E311, E312, E313, E337
 
