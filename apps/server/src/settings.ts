@@ -1820,6 +1820,18 @@ export const REGISTRY: readonly SettingDef[] = [
     section: "review",
     messages: { choice: "review.followUps muss off, suggest oder create sein" },
   }),
+  choiceSetting({
+    key: "review.followUpScope",
+    scope: "project",
+    options: ["full", "fix"],
+    optionLabels: { full: "Volles Review", fix: "Folgerunden prüfen den Fix" },
+    default: "full",
+    label: "Umfang der Review-Folgerunden",
+    description:
+      "Volles Review (Standard): Jede Review-Runde prüft den ganzen Pull Request wie bisher. Folgerunden prüfen den Fix: Die erste Runde muss alle wichtigen Befunde auf einmal nennen (mit fester Abschlussliste); ab der zweiten Runde bekommt der Review-Agent die offenen Befunde der Vorrunde und den Diff seit dem zuletzt geprüften Commit und prüft, ob sie behoben sind und ob der neue Code neue Fehler bringt. Ein neuer wichtiger Befund in unverändertem Code ist nur bei Sicherheit, Datenverlust oder Verstoß gegen eine harte Regel (AGENTS.md) erlaubt und muss so gekennzeichnet sein; sonst stuft der Server ihn auf „gering“ herab (mit Vermerk im Review-Kommentar). Braucht einen Worker, der die geänderten Zeilen meldet; ohne diese Angabe gibt es keine Herabstufung.",
+    section: "review",
+    messages: { choice: "review.followUpScope muss full oder fix sein" },
+  }),
   intSetting({
     key: "review.fixRounds",
     scope: "project",
