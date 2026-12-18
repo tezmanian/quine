@@ -164,6 +164,8 @@ export interface FakeSandboxState {
   gitStatusFails?: boolean;
   planFile?: string;
   exec?: (cmd: string[], id: string) => { code: number; stdout: string; stderr: string };
+  /** Fängt einzelne Befehle ab (vor `exec` und dem Standardverhalten); `undefined` = weiter wie sonst */
+  execOverride?: (cmd: string[], id: string) => { code: number; stdout: string; stderr: string } | undefined;
   /** Klone auf dem Host je Sandbox-ID (nur wenn `repoUrl` ein lokaler Pfad war) */
   clones?: Record<string, string>;
   /** Wie ein privates Repo: `create` ohne `gitEnv` scheitert */

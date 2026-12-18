@@ -32,7 +32,7 @@ import type { LearningMode } from "./learning-events.js";
 import type { Owners, OwnersMode } from "./owners.js";
 import { stageOf, usageModelsSchema, type RunUsage } from "./run-usage.js";
 import { planCheckSchema, planCheckView, type PlanCheckView } from "./plan-check.js";
-import { reviewResultSchema, type ReviewAgent, type ReviewCi, type ReviewResult } from "./review-agent.js";
+import { reviewResultSchema, type FollowUpClaim, type ReviewAgent, type ReviewCi, type ReviewResult } from "./review-agent.js";
 import { planReviewResultSchema, type PlanReviewResult, type PlanReviews, type Revision } from "./plan-review.js";
 import type { PlanOutcomes } from "./plan-outcomes.js";
 import type { PlanVariants } from "./plan-variants.js";
@@ -228,7 +228,7 @@ export interface ClaimResult {
   /** Nur bei build-Jobs ohne `fix`, wenn der freigegebene Plan eine Prüfaufgabe ist: ohne Dateiänderung meldet der Worker `checkOutcome` statt eines Fehlschlags. Fehlt bei älteren Servern. */
   planOutcome?: "check";
   /** Nur bei review-Jobs: der Commit, der geprüft wird, und der Basis-Branch des Pull Requests */
-  review?: { headSha: string; base: string; members?: { repoId: string; headSha: string; base: string }[]; ci?: ReviewCi; /** Plan-Abgleich des Builds (entschärft, gekürzt), wenn der Server ihn kennt */ planCheck?: PlanCheckView; /** Vorschau des Builds (Routen, Zahl der Bilder, ob der Reviewer sie sehen kann) */ preview?: ReviewPreviewInfo };
+  review?: { headSha: string; base: string; members?: { repoId: string; headSha: string; base: string }[]; ci?: ReviewCi; /** Plan-Abgleich des Builds (entschärft, gekürzt), wenn der Server ihn kennt */ planCheck?: PlanCheckView; /** Vorschau des Builds (Routen, Zahl der Bilder, ob der Reviewer sie sehen kann) */ preview?: ReviewPreviewInfo; /** Nur bei `review.followUpScope = fix`: erste Runde (alle Befunde auf einmal; auch bei PR-Gruppen) oder Folgerunde mit zuletzt geprüftem Commit und den wichtigen Befunden der Vorrunde (entschärft, gekürzt); fehlt bei `full` */ followUp?: FollowUpClaim };
   /** Nur bei plan-review-Jobs: der Plan (der jüngste in `plans`), die Nummer des Prüfers (1..critics, `critics` insgesamt) und die Runde */
   planReview?: { planId: Id; variant?: number; variants?: number; critic: number; critics: number; round: number; /** Der Plan ist als Prüfaufgabe gekennzeichnet */ check?: true; /** Text der Zerlegung, wenn der Plan eine Zerlegung ist (Entscheidung 0040) */ splitText?: string };
   /** Nur bei plan-Jobs im Variantenmodus (mindestens zwei aktive Planer): Nummer dieses Planers (ab 1) und Zahl der Planer; der Schwerpunkt steht in `agentOptions.focus` */
@@ -357,7 +357,7 @@ export interface WorkerServiceDeps {
   /** Merkt die vom Worker gemeldeten Skills je Projekt (nur Datei im dataDir); ohne: die Meldung wird angenommen und verworfen */
   projectSkills?: Pick<ProjectSkills, "set">;
   /** Review-Agent (Entscheidung 0022, Baustein C); ohne: keine review-Jobs, keine Reaktion auf geöffnete PRs */
-  review?: Pick<ReviewAgent, "notePush" | "begin" | "complete" | "baseOf"> & Partial<Pick<ReviewAgent, "ciFor" | "takeNotFinished" | "membersOf" | "planCheckFor" | "notePlanCheck">>;
+  review?: Pick<ReviewAgent, "notePush" | "begin" | "complete" | "baseOf"> & Partial<Pick<ReviewAgent, "ciFor" | "followUpFor" | "membersOf" | "notePlanCheck" | "planCheckFor" | "takeNotFinished">>;
   /** Ist das Projekt pausiert (`project.paused`)? Dann werden fällige Jobs seiner Aufgaben zurückgestellt; ohne: nie */
   paused?: (projectId: Id) => boolean;
   /** Planung mit Prüfern (Entscheidung 0029, Baustein C); ohne: kein Prüfer-Ablauf */
@@ -497,6 +497,11 @@ export class WorkerService {
       if (review && this.deps.preview) {
         const info = await this.deps.preview.reviewInfo(step.result.task.id, step.result.agentOptions.plugin ?? "").catch(() => undefined);
         if (info) step.result.review = { ...(step.result.review ?? review), preview: info };
+      }
+      // Folgerunde: der zuletzt geprüfte Commit muss vor begin() gelesen werden (danach ist es der aktuelle Kopf), best effort
+      if (review && this.deps.review?.followUpFor) {
+        const followUp = await this.deps.review.followUpFor(step.result.task.id, step.result.project.id, review.headSha, (review.members ?? []).length > 0).catch(() => undefined);
+        if (followUp) step.result.review = { ...(step.result.review ?? review), followUp };
       }
       // Der Commit ist vergeben: Er wird nicht noch einmal eingestellt (auch nicht, wenn der Job scheitert).
       if (review) await this.deps.review?.begin(step.result.task.id, review.headSha).catch((error: unknown) => this.deps.log.warn("review-agent.json: Merker konnte nicht gesetzt werden", { message: error instanceof Error ? error.message : String(error) }));

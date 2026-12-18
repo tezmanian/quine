@@ -75,6 +75,8 @@ export interface ReviewFinding {
   reason: string;
   /** Einordnung (`review.changes = auto`): innerhalb des freigegebenen Plans oder darüber hinaus; fehlt = darüber hinaus */
   scope?: "plan" | "beyond";
+  /** Folgerunde (`review.followUpScope = fix`): Kennzeichnung eines wichtigen Befunds in unverändertem Code */
+  exception?: "security" | "data-loss" | "hard-rule";
 }
 
 /** Ein Punkt der Prüfliste des Review-Agenten */
@@ -84,11 +86,16 @@ export interface ReviewChecked {
   note: string;
 }
 
+/** `review.followUp` im Claim eines review-Jobs */
+export type ReviewFollowUp = { round: "first" } | { round: "follow-up"; sinceSha: string; findings: { file: string; line?: number; reason: string; exception?: "security" | "data-loss" | "hard-rule" }[] };
+
 /** Ergebnis eines review-Jobs: Befunde, oder ein Hinweis, wenn die Datei des Agenten fehlte oder ungültig war */
 export interface ReviewReport {
   findings?: ReviewFinding[];
   checked?: ReviewChecked[];
   notice?: string;
+  /** Nur bei Folgerunden: geänderte Zeilenbereiche (neue Seite, `[von, bis]`) je Datei seit dem zuletzt geprüften Commit; fehlt, wenn git scheiterte oder die Angabe zu groß ist */
+  changedLines?: Record<string, [number, number][]>;
 }
 
 /** Ergebnis eines plan-review-Jobs (Entscheidung 0029 C): Punkte, Befunde, „Mensch nötig“ oder ein Hinweis; ein fehlender Punktwert zählt beim Server als nicht bestanden */
@@ -228,7 +235,7 @@ export interface ClaimResponse {
   /** Nur bei Projekten mit weiteren Repos (Entscheidung 0039): Haupt-Repo (`main`) zuerst; Befehle roh (leer = Wert des Projekts). Ältere Server liefern es nicht. */
   repos?: RepoInfo[];
   /** Nur bei review-Jobs (Entscheidung 0022, Baustein C): der zu prüfende Commit und der Basis-Branch des Pull Requests */
-  review?: { headSha: string; base: string; /** PR-Gruppe (Entscheidung 0039): Kopf und Basis je Repo; das Review sieht alle Diffs */ members?: { repoId: string; headSha: string; base: string }[]; /** Vorschau des Builds: Routen, Zahl der Nachher-Bilder, ob der Reviewer sie sehen kann (Fähigkeit images) */ preview?: { routes: string[]; images: number; imagesAllowed: boolean }; /** CI-Ergebnis des Kopfs (Jobs mit Status/Ergebnis); ältere Server liefern es nicht */ ci?: { runs: { name: string; status: string; conclusion?: string }[]; notFinished?: boolean }; /** Plan-Abgleich des Builds (`build.planCheck`), vom Server entschärft und gekürzt; fehlt ohne Liste und bei älteren Servern */ planCheck?: { items: { item: string; text: string; status: "done" | "skipped"; where?: string[]; reason?: string }[]; gaps: string[] } };
+  review?: { headSha: string; base: string; /** PR-Gruppe (Entscheidung 0039): Kopf und Basis je Repo; das Review sieht alle Diffs */ members?: { repoId: string; headSha: string; base: string }[]; /** Vorschau des Builds: Routen, Zahl der Nachher-Bilder, ob der Reviewer sie sehen kann (Fähigkeit images) */ preview?: { routes: string[]; images: number; imagesAllowed: boolean }; /** CI-Ergebnis des Kopfs (Jobs mit Status/Ergebnis); ältere Server liefern es nicht */ ci?: { runs: { name: string; status: string; conclusion?: string }[]; notFinished?: boolean }; /** Plan-Abgleich des Builds (`build.planCheck`), vom Server entschärft und gekürzt; fehlt ohne Liste und bei älteren Servern */ planCheck?: { items: { item: string; text: string; status: "done" | "skipped"; where?: string[]; reason?: string }[]; gaps: string[] }; /** Nur bei `review.followUpScope = fix`: erste Runde oder Folgerunde mit zuletzt geprüftem Commit und den wichtigen Befunden der Vorrunde (fremder Text, vom Server entschärft); fehlt bei `full` und bei älteren Servern */ followUp?: ReviewFollowUp };
   /** Nur bei plan-review-Jobs (Entscheidung 0029 C): der zu bewertende Plan, die Nummer des Prüfers (1..critics) und die Runde */
   planReview?: { planId: string; critic: number; critics: number; round: number; /** Text der Zerlegung, wenn der Plan eine Zerlegung in Teil-Tickets ist (Entscheidung 0040) */ splitText?: string; /** Der Plan ist als Prüfaufgabe gekennzeichnet; fehlt bei älteren Servern */ check?: true; /** Mehrere Planer als Varianten (Entscheidung 0036 C): Nummer der bewerteten Variante (ab 1) und Zahl der Varianten; der Plan ist der letzte in `plans` */ variant?: number; variants?: number };
   /** Nur bei plan-Jobs im Variantenmodus (Entscheidung 0036 C): dieser Planer ist einer von `of` Planern, die unabhängig je einen Plan schreiben */

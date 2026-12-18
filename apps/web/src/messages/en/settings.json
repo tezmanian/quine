@@ -488,6 +488,14 @@
         "create": "Create"
       }
     },
+    "review_followUpScope": {
+      "label": "Scope of review follow-up rounds",
+      "description": "Full review (default): every review round checks the whole pull request as before. Follow-up rounds check the fix: the first round must report all important findings at once (with a fixed final checklist); from the second round on, the review agent gets the open findings of the previous round and the diff since the last reviewed commit and checks whether they are fixed and whether the new code introduces new errors. A new important finding in unchanged code is only allowed for security, data loss or a violation of a hard rule (AGENTS.md) and must be marked as such; otherwise the server downgrades it to “minor” (with a note in the review comment). Needs a worker that reports the changed lines; without that information nothing is downgraded.",
+      "options": {
+        "full": "Full review",
+        "fix": "Follow-up rounds check the fix"
+      }
+    },
     "charCount": "{count} of {max} characters",
     "merge_auto": {
       "label": "Merge automatically",

@@ -79,6 +79,9 @@ export default function factory(ctx) {
         hostPath: state.noHostPath ? undefined : hostDir,
         exec: async (cmd, opts) => {
           state.execCalls.push({ id, cmd, opts });
+          // execOverride: Test fängt einzelne Befehle ab (`undefined` = weiter wie sonst)
+          const own = state.execOverride?.(cmd, id);
+          if (own !== undefined) return own;
           return state.exec ? state.exec(cmd, id) : defaultExec(cmd, id);
         },
         // Der Worker startet selbst nichts; der Fake-Agent kann `ws.spawn` aufrufen, um die Umgebung zu prüfen, die der Wrapper mitgibt.
