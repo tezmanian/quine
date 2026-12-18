@@ -1,6 +1,6 @@
 # Entscheidung 0051: Worker ohne eigene Zugangsdaten (alles je Job vom Server)
 
-Stand: 2026-12-18 · **Entwurf, wartet auf Freigabe durch den Betreiber.** Anlass: Ein Worker soll auf einem zweiten Rechner laufen können, ohne dass dort Token liegen. Ein kompromittierter Worker-Rechner soll keine dauerhaft gespeicherten Zugangsdaten verlieren. **Nur Entwurf, keine Umsetzung.** Gebaut wird nach der Freigabe in eigenen Tickets (Bausteine A–G). Dieser Entwurf ändert 0048, 0037 und 0017 nicht.
+Stand: 2026-12-18 · **Entwurf, wartet auf Freigabe durch den Betreiber.** Anlass: Ein Worker soll auf einem zweiten Rechner laufen können, ohne dass dort Token liegen. Ein kompromittierter Worker-Rechner soll keine dauerhaft gespeicherten Zugangsdaten verlieren. **Nur Entwurf, keine Umsetzung.** Gebaut wird nach der Freigabe in eigenen Tickets (Bausteine A–H). Dieser Entwurf ändert 0048, 0037 und 0017 nicht.
 
 Mit „**Vorschlag**“ gekennzeichnete Alternativen sind meine Empfehlung; der Betreiber muss nur ankreuzen.
 
@@ -64,17 +64,17 @@ Gilt nur, wenn der Server den Wert ausgeben darf (Transport, Punkt 3) und `QUINE
 
 ### 3a. Verschlüsselung der Werte mit dem Schlüssel des Workers
 
-Wunsch des Betreibers (18.12.): Die Zugangsdaten werden bei der Übertragung zusätzlich verschlüsselt, mit einem Schlüssel des Workers. So liest sie auch jemand nicht mit, der den Verkehr zwischen Server und Worker sieht (http im LAN, ein Proxy, der TLS beendet, Logs eines Proxys).
+Ergänzung außerhalb der sieben Ticketpunkte, auf Wunsch des Betreibers (18.12., 16:29, im Chat; Kommentar im Ticket #570): Die Zugangsdaten werden bei der Übertragung zusätzlich verschlüsselt, mit einem Schlüssel des Workers. So liest sie auch jemand nicht mit, der den Verkehr zwischen Server und Worker sieht (http im LAN, ein Proxy, der TLS beendet, Logs eines Proxys).
 
-- **Schlüsselpaar des Workers:** Der Worker erzeugt beim ersten Start ein Schlüsselpaar (Vorschlag: X25519, Node-`crypto` aus der Standardbibliothek, keine neue Abhängigkeit). Der private Schlüssel liegt nur im Datenordner des Workers (`/worker-data`, Rechte 0600). Er geht nie in die Sandbox, nie in Logs, Export oder Prompt und verlässt den Worker nie. Der öffentliche Schlüssel geht mit dem Claim bzw. der Anmeldung an den Server.
+- **Schlüsselpaar des Workers:** Der Worker erzeugt beim ersten Start ein Schlüsselpaar (Vorschlag: X25519, Node-`crypto` aus der Standardbibliothek, keine neue Abhängigkeit). Der private Schlüssel liegt nur im Datenordner des Workers (`/worker-data`, Rechte 0600). **Grenze:** Das ist ein dauerhaft gespeicherter privater Schlüssel auf der Platte des Workers; wer den Rechner kompromittiert, kann damit Werte entschlüsseln, die an diesen Worker ausgegeben werden, bis der Schlüssel widerrufen ist (das Ziel „keine dauerhaft gespeicherten Zugangsdaten“ gilt für die Werte, nicht für diesen Schlüssel). Er geht nie in die Sandbox, nie in Logs, Export oder Prompt und verlässt den Worker nie. Der öffentliche Schlüssel geht mit dem Claim bzw. der Anmeldung an den Server.
 - **Bestätigung des Schlüssels:** Ein neuer oder geänderter öffentlicher Schlüssel gilt erst, wenn ein Admin ihn auf der Seite „Worker“ bestätigt. Die UI zeigt den Fingerabdruck, und der Worker schreibt denselben Fingerabdruck beim Start ins Log. Sonst könnte jeder mit dem Worker-Token einen eigenen Schlüssel anmelden und die Werte lesen. Bestätigen und Widerrufen nur als Admin, auf jedem Weg, mit Audit (`worker_key.confirm`, `worker_key.revoke`, ohne Schlüsselmaterial außer dem Fingerabdruck). Der Schlüssel ist an die Worker-ID gebunden (und an das Token je Worker, 4).
 - **Verschlüsselung je Wert:** Der Server verschlüsselt jeden ausgegebenen Wert einzeln für den bestätigten Schlüssel des Workers. Vorschlag: kurzlebiges X25519-Schlüsselpaar des Servers je Ausgabe, HKDF-SHA-256, AES-256-GCM. Zusätzliche Daten (AAD): Job-ID, Worker-ID, Name des Werts und Version. Ein mitgeschnittener Wert gilt damit weder für einen anderen Job noch für einen anderen Worker oder einen anderen Namen. Der Klartext entsteht erst im Speicher des Workers, danach gilt alles aus 0048 Punkt 2 und 5 (bekannte Secrets, nie auf die Platte, Verwerfen nach dem Lauf).
 - **Rückweg:** Auch Rückgaben (Codex-`auth.json`, 0048 Punkt 3) verschlüsselt der Worker, und zwar für einen öffentlichen Schlüssel des Servers. Der Worker kennt diesen Schlüssel aus der Bestätigung (Fingerabdruck in der UI und im Server-Log).
 - **Verhältnis zu https (3):**
-  - [x] (a) **Vorschlag:** Die Verschlüsselung **ergänzt** https. Ist der Schlüssel bestätigt, darf der Server Werte auch an einen Worker per http ausgeben (Einstellung, Standard aus). Ohne bestätigten Schlüssel gilt 3 unverändert.
-  - [ ] (b) Nur zusätzlich zu https. Per http gibt es weiterhin nichts.
+  - [ ] (a) Ausgabe per http mit bestätigtem Schlüssel (Einstellung, Standard aus). **Zurückgestellt, bis die Integritätsfrage (Signatur der Claim-Antwort, offener Punkt 8) geklärt ist.** Risiko: Ein Angreifer im Netz kann Prompt und Plan verändern, und der Worker pusht das Ergebnis mit gültigem Token. Das würde die https-Pflicht aus 0048 2c lockern.
+  - [x] (b) **Vorschlag:** Nur zusätzlich zu https. Per http gibt es weiterhin nichts, auch nicht mit bestätigtem Schlüssel. Die Verschlüsselung schützt dann zusätzlich gegen Proxys, die TLS beenden, und gegen Proxy-Logs.
   - [ ] (c) Keine Verschlüsselung, nur https.
-- **Grenze (Annahme, unbelegt):** Die Verschlüsselung schützt die **Vertraulichkeit der Werte**, nicht den übrigen Job. Per http kann ein Angreifer im Netz Job-Inhalte, also Ticket, Plan und Prompt-Bausteine, lesen und verändern, und das Worker-Token mitschneiden. Das ist ein offener Punkt (8). Für Worker außerhalb eines vertrauenswürdigen Netzes bleibt https die Empfehlung.
+- **Grenze (Annahme, unbelegt):** Die Verschlüsselung schützt die **Vertraulichkeit der Werte**, nicht den übrigen Job. Wäre (a) gewählt, könnte ein Angreifer im Netz Job-Inhalte, also Ticket, Plan und Prompt-Bausteine, lesen und verändern, und das Worker-Token mitschneiden. Das ist ein offener Punkt (8); mit dem Vorschlag (b) entsteht es nicht. Für Worker außerhalb eines vertrauenswürdigen Netzes bleibt https die Empfehlung.
 - **Fehlerfälle (fail closed):** Kein bestätigter Schlüssel, Entschlüsselung scheitert, AAD passt nicht, Schlüssel widerrufen ⇒ kein Wert. Der Job meldet einen klaren Fehler, ohne Schlüssel- oder Wertdetails. Ist der `.env`-Rückfall an (2), gilt er wie bisher.
 - **Neuer Schlüssel:** Geht der Datenordner verloren oder wird der Rechner neu aufgesetzt, braucht es eine neue Bestätigung. Der alte Schlüssel wird beim Bestätigen des neuen widerrufen.
 
@@ -90,7 +90,7 @@ Die Worker-ID (`QUINE_WORKER_ID`) bindet das Token: Ein Token je Worker gilt nur
 
 ### 5. Rechte und Audit
 
-- **Audit je Ausgabe:** Neue Aktion, z. B. `worker_secret.issue` (Name ist Vorschlag), mit **Name des Secrets, Job, Worker, Zeit, Quelle** (Projekt/global/Server-`.env`) und **ohne Wert**, auch nicht als Länge oder Prüfsumme. Verweigerte Ausgaben (http, Rückfall aus, Name nicht deklariert) werden mit Grund vermerkt.
+- **Audit je Ausgabe:** Neue Aktionen, z. B. `worker_secret.issue` und `agent_secret.refresh` (Erneuerung über den Job-Token-Endpunkt; Namen sind Vorschläge), mit **Name des Secrets, Job, Worker, Zeit, Quelle** (Projekt/global/Server-`.env`) und **ohne Wert**, auch nicht als Länge oder Prüfsumme. Verweigerte Ausgaben (http, Rückfall aus, Name nicht deklariert) werden mit Grund vermerkt.
 - **Begrenzung:** Ausgegeben werden nur Namen, die das Plugin des Jobs (Agent und SCM) in `permissions.secrets` deklariert **und** die der Job braucht (SCM-Token nur für das Repo des Jobs; Agent-Namen nur für den gewählten Agenten). Andere Tresor-Werte gehen nie mit.
 - Ein widerrufenes oder unbekanntes Worker-Token bekommt weder Jobs noch Werte.
 
@@ -118,9 +118,9 @@ Jeder Baustein ist für sich mergebar. Jeder bringt Tests (vitest) und die Volls
 | C | https-Prüfung vor jeder Ausgabe, Fehleranzeige im Ticket und auf der Seite „Worker“, Vertrauen in Proxy-Header nur aus Einstellung | A | Tests: http fremd ⇒ nichts; Loopback/Compose ⇒ Ausgabe; gefälschter Header ohne Proxy ⇒ nichts |
 | D | Token je Worker (anlegen, widerrufen, Hash, Bindung an Worker-ID), Alt-Token markiert | Freigabe, Punkt 4 | Tests: Widerruf sperrt sofort; Rechte auf allen Wegen; `export.test.ts`; `ui-actions` |
 | E | Audit je Ausgabe (Name, Job, Worker, ohne Wert) und Begrenzung auf deklarierte Namen | A | Audit-Test ohne Wert; Test mit nicht deklariertem Namen |
-| F | `deploy/docker-compose.worker.yml`, `docs/betrieb.md` (Abschnitt „Worker auf einem zweiten Rechner“, Umstiegsanleitung, Schlüssel bestätigen) | B, C, D, H | `docker compose config` mit nur den Pflichtwerten des Workers; Doku-Prüfung |
-| H | Schlüsselpaar des Workers, Bestätigung in der UI (Fingerabdruck), Verschlüsselung je Wert mit AAD (Job, Worker, Name, Version), verschlüsselte Rückgabe, Einstellung „Ausgabe per http mit bestätigtem Schlüssel“ (Standard aus) | A, D | Tests: falscher Job/Worker/Name in AAD ⇒ Fehler; unbestätigter oder widerrufener Schlüssel ⇒ nichts; privater Schlüssel nie in Sandbox, Log, Export; Datei 0600; Einstellung ⇒ Fixture und Texte de/en |
+| F | `deploy/docker-compose.worker.yml`, `docs/betrieb.md` (Abschnitt „Worker auf einem zweiten Rechner“, Umstiegsanleitung, Schlüssel bestätigen) | B, C, D (H optional) | `docker compose config` mit nur den Pflichtwerten des Workers; Doku-Prüfung |
 | G | Doku: Themendateien unter `docs/spec/` und `docs/architecture/` (bestehenden Text umschreiben), Einträge in `SPEC.md` und `ARCHITECTURE.md`, falls neue Dateien | je nach Baustein im selben PR | `docs-index.test.ts` |
+| H | Schlüsselpaar des Workers, Bestätigung in der UI (Fingerabdruck), Verschlüsselung je Wert mit AAD (Job, Worker, Name, Version), verschlüsselte Rückgabe, **optional und nachrangig, nur nach Bestätigung von 3a**; keine Einstellung für Ausgabe per http | A, D | Tests: falscher Job/Worker/Name in AAD ⇒ Fehler; unbestätigter oder widerrufener Schlüssel ⇒ nichts; privater Schlüssel nie in Sandbox, Log, Export; Datei 0600 |
 
 G wird jeweils im PR des zugehörigen Bausteins mitgeliefert; die Zeile steht hier nur, damit es nicht vergessen wird.
 
@@ -131,9 +131,9 @@ G wird jeweils im PR des zugehörigen Bausteins mitgeliefert; die Zeile steht hi
 3. https: Vorschlag Reverse-Proxy; TLS im Server nur auf Wunsch.
 4. Token je Worker: Vorschlag ja, gemeinsames Token bleibt gültig.
 5. `scm-gitea`/`scm-gitlab`: Vorschlag, vorerst nur PAT je Job; Projekt-Token später.
-6. Soll das SCM-Token bei sehr langen Jobs erneuert werden (Ablauf bei 1 h, Annahme)? Vorschlag: ja, der Worker holt bei Bedarf ein neues Token über den Job-Token-Endpunkt.
+6. Soll das SCM-Token bei sehr langen Jobs erneuert werden (Ablauf bei 1 h, Annahme)? Vorschlag: ja, der Worker holt bei Bedarf ein neues Token über einen **neuen** Job-Token-Endpunkt (existiert heute nicht; Teil von Baustein A, mit Audit `agent_secret.refresh`).
 7. Soll der Worker bei abgeschaltetem Rückfall ohne Server-Verbindung gar keine Jobs annehmen? Vorschlag: ja (er hat ohnehin keine).
-8. Verschlüsselung mit dem Schlüssel des Workers (3a): Vorschlag (a). Mit bestätigtem Schlüssel ist die Ausgabe auch per http erlaubt, Standard aus. Offen ist, ob Job-Inhalte per http zusätzlich vor Veränderung geschützt werden müssen, z. B. durch eine Signatur des Servers über die Claim-Antwort mit einem Schlüssel, dessen Fingerabdruck der Worker kennt. Vorschlag: ja, in Baustein H. Sonst bleibt für Worker außerhalb des eigenen Netzes nur https.
+8. Verschlüsselung mit dem Schlüssel des Workers (3a, vom Betreiber verlangt, Ticket #570): Zu klären ist nur (a) gegen (b). Vorschlag (b): nur zusätzlich zu https, per http gibt es weiterhin nichts. (a) (Ausgabe per http mit bestätigtem Schlüssel) bleibt wählbar, ist aber zurückgestellt, bis die Integritätsfrage gelöst ist: Müssen Job-Inhalte per http vor Veränderung geschützt werden, z. B. durch eine Signatur des Servers über die Claim-Antwort mit einem Schlüssel, dessen Fingerabdruck der Worker kennt? Vorschlag: ja, vor jeder http-Freigabe. Ohne Antwort bleibt für Worker außerhalb des eigenen Netzes nur https.
 
 ## Nicht Teil dieser Entscheidung
 
