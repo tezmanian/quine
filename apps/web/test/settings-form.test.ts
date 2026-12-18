@@ -506,3 +506,17 @@ describe("Englisch", () => {
     expect(ticketSource({ trackerPlugin: null, intakeLabel: "q" }, [], tEn)).toBe("no ticket source");
   });
 });
+
+describe("Messaging-Endpunkt von Teams", () => {
+  const urlDef: SettingDef = { key: "chat.teams.publicUrl", scope: "global", type: "string", default: "", maxLength: 300, label: "Öffentliche Adresse", description: "Adresse.", section: "worker" };
+  it("Hinweiszeile nur an chat.teams.publicUrl und nur mit Endpunkt, de/en", () => {
+    const endpoint = "https://q.example.org/api/chat/teams/messages";
+    const v = view({ registry: [...REGISTRY, urlDef], teamsMessagingEndpoint: endpoint });
+    const rows = globalRows(v, "worker", ctxDe);
+    expect(rows.find((r) => r.key === "chat.teams.publicUrl")?.note).toBe(`Messaging-Endpunkt für die Bot-Registrierung: ${endpoint}`);
+    expect(rows.filter((r) => r.key !== "chat.teams.publicUrl").every((r) => r.note === undefined)).toBe(true);
+    expect(globalRows(v, "worker", ctxEn).find((r) => r.key === "chat.teams.publicUrl")?.note).toBe(`Messaging endpoint for the bot registration: ${endpoint}`);
+    const none = globalRows(view({ registry: [...REGISTRY, urlDef] }), "worker", ctxDe);
+    expect(none.find((r) => r.key === "chat.teams.publicUrl")?.note).toBeUndefined();
+  });
+});

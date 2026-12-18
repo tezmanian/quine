@@ -327,6 +327,7 @@
     "sectionsLabel": "Sections",
     "save": "Save",
     "saving": "Saving …",
+    "teamsEndpoint": "Messaging endpoint for the bot registration: {endpoint}",
     "saveHint": "New values apply from the next run, without a restart.",
     "reset": "Reset",
     "notSet": "not set",
@@ -978,6 +979,14 @@
         "needs-you": "Only what needs you",
         "off": "None"
       }
+    },
+    "chat_teams_inbound": {
+      "label": "Teams inbound",
+      "description": "On: Quine accepts Teams messages from the Bot Framework at POST /api/chat/teams/messages (no session; the only authentication is the bearer token of the activity, which the Teams plugin verifies). Off (default): the route answers 404 and loads nothing. How the address reaches the outside (tunnel, reverse proxy) is up to you; QUINE_CHAT_INBOUND_PORT gives a separate port that serves only this route."
+    },
+    "chat_teams_publicUrl": {
+      "label": "Public address for Teams",
+      "description": "The https address at which the Bot Framework reaches Quine (e.g. https://quine.example.org). It is only displayed: the messaging endpoint for the bot registration in Azure is <address>/api/chat/teams/messages. Quine sets up no forwarding and opens nothing."
     }
   }
 }

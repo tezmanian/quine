@@ -68,9 +68,17 @@ export interface ChatExtensions {
   listReplies?(threadRef: string, since?: string): Promise<ChatMessage[]>;
   /** Meldet den Empfänger der eingehenden Ereignisse an (der Dienst fragt ab); `undefined` meldet ihn ab */
   onMessage?(handler: ChatHandler | undefined): void;
+  /**
+   * Eingang für Dienste, die per HTTPS-POST zustellen (Teams, Bot Framework). `authorization` ist der unveränderte Header; das Plugin
+   * prüft das Token (fail closed). Wirft, wenn der Empfänger wirft (der Aufrufer antwortet dann 5xx, damit erneut zugestellt wird).
+   */
+  ingest?(activity: unknown, authorization: string | undefined): Promise<ChatIngestResult>;
 }
 
-const METHODS = ["service", "capabilities", "reply", "listReplies", "onMessage"] as const;
+/** Ergebnis von `ingest`; `reason` ist Text des Plugins und wird vom Server nie ausgegeben oder geloggt. */
+export type ChatIngestResult = { status: "ok" | "ignored" | "no-handler" } | { status: "unauthorized"; reason?: string };
+
+const METHODS = ["service", "capabilities", "reply", "listReplies", "onMessage", "ingest"] as const;
 type MethodName = Exclude<(typeof METHODS)[number], "service">;
 
 /** Type-Guard für eine einzelne Zusatzmethode */

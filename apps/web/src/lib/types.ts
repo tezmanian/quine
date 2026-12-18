@@ -421,6 +421,7 @@ export interface StringSettingDef extends SettingDefBase {
     | "secret-name"
     | "skill-invoke"
     | "skill-list"
+    | "teams-public-url"
     | "time-zone"
     | "worker-list";
   /** Mehrzeiliger Text (Textarea) */
@@ -506,6 +507,8 @@ export interface SettingsView {
   workerAssignments?: Record<string, string[]>;
   registry: SettingDef[];
   sections: SettingsSectionDef[];
+  /** Messaging-Endpunkt für die Teams-Bot-Registrierung (`<chat.teams.publicUrl>/api/chat/teams/messages`); fehlt ohne Adresse */
+  teamsMessagingEndpoint?: string;
 }
 
 /** Eintrag aus `GET /api/projects/:id/settings`: wirksamer Wert samt Quelle (Vorrang: Projekt > global > Worker > Standard) */

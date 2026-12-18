@@ -75,6 +75,17 @@ export interface ServerConfig {
   mcpRateLimit: number;
   /** Fenster der Ratenbegrenzung in ms (Standard 60 s); nur für Tests änderbar */
   mcpRateWindowMs: number;
+  /**
+   * Eigener Port nur für den Teams-Eingang (`QUINE_CHAT_INBOUND_PORT`, Entscheidung 0042); ohne Wert gibt es keinen. Er bedient nur
+   * `POST /api/chat/teams/messages`; ein Tunnel oder Proxy zeigt darauf, damit nicht die ganze API nach außen geht.
+   */
+  chatInboundPort: number | undefined;
+  /** Adresse dieses Ports (`QUINE_CHAT_INBOUND_HOST`, Standard wie `host`) */
+  chatInboundHost: string;
+  /** Aufrufe je Client-Adresse und Fenster am Teams-Eingang (Standard 300); nur für Tests änderbar */
+  chatInboundRateLimit: number;
+  /** Fenster der Ratenbegrenzung in ms (Standard 60 s); nur für Tests änderbar */
+  chatInboundRateWindowMs: number;
   /** Quine-Repo für den Hinweis auf neue Version (`QUINE_REPO_URL`); ohne Wert gibt es keinen Hinweis */
   quineRepoUrl: string | undefined;
   /** SCM-Plugin dafür (`QUINE_REPO_SCM`, Standard github = @quine/plugin-scm-github) */
@@ -229,6 +240,10 @@ export function loadConfig(processEnv: Env = process.env, overrides: Partial<Ser
     mcpHost: env["QUINE_MCP_HOST"]?.trim() || env["QUINE_HOST"] || "127.0.0.1",
     mcpRateLimit: 60,
     mcpRateWindowMs: 60_000,
+    chatInboundPort: optionalPort(env, "QUINE_CHAT_INBOUND_PORT"),
+    chatInboundHost: env["QUINE_CHAT_INBOUND_HOST"]?.trim() || env["QUINE_HOST"] || "127.0.0.1",
+    chatInboundRateLimit: 300,
+    chatInboundRateWindowMs: 60_000,
     quineRepoUrl: env["QUINE_REPO_URL"]?.trim() || undefined,
     quineRepoScm: scmNameFrom(env["QUINE_REPO_SCM"]),
     ...definedOnly(overrides),
