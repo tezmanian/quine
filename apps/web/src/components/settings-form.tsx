@@ -28,6 +28,8 @@ export type SettingRow = SettingField & {
   warning: string | undefined;
   /** Weitere Anzeige unter der Beschreibung (z. B. Rahmen, Repo-Teil und Verlauf der Prompts) */
   below?: ReactNode;
+  /** Hinweiszeile unter der Beschreibung (z. B. der Messaging-Endpunkt von Teams) */
+  note?: string;
   /** Bei `format: "worker-list"`: Kennungen der gemeldeten Worker für die Auswahl */
   knownWorkers?: string[];
 };
@@ -128,6 +130,11 @@ function Row({ row, fieldErrors, projectId }: { row: SettingRow; fieldErrors: Re
         {row.warning && (
           <p className="text-xs text-amber-800" data-testid={`warning-${name}`}>
             {row.warning}
+          </p>
+        )}
+        {row.note !== undefined && (
+          <p className="break-all text-xs font-medium" data-testid={`note-${name}`}>
+            {row.note}
           </p>
         )}
         {row.below}

@@ -141,6 +141,11 @@ describe("Rollen je Route", () => {
       const url = concrete(path);
       const body = method === "GET" ? undefined : {};
       const noBearer = await h.request(method, url, body);
+      // Teams-Eingang: bewusst ohne UI-Token erreichbar (Anmeldung ist das Bearer-Token der Aktivität); aus (Standard) ⇒ 404
+      if (method === "POST" && path === "/api/chat/teams/messages") {
+        expect(noBearer.status).toBe(404);
+        continue;
+      }
       expect([method, path, "ohne alles", noBearer.status]).toEqual([method, path, "ohne alles", 401]);
       const invalid = await asSession(h, "ungueltig")(method, url, body);
       const expected = ROUTE_ACCESS[`${method} ${path}`] === "public" ? undefined : 401;
