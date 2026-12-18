@@ -53,9 +53,9 @@ const completeBodies = (s: Stack): { review?: { changedLines?: unknown } }[] =>
   s.calls("/complete").map((r) => (r.body as { result?: { review?: { changedLines?: unknown } } }).result ?? {}).filter((r) => r.review !== undefined) as { review?: { changedLines?: unknown } }[];
 
 /** Erste Runde, dann Änderungswunsch und zweite Runde (Folgerunde bei review.followUpScope = fix) */
-async function twoRounds(opts: { scope?: "fix" | "full"; beforeSecond?: (s: Stack) => void } = {}) {
+async function twoRounds(opts: { scope?: "fix" | "full"; beforeSecond?: (s: Stack) => void; fetch?: typeof fetch } = {}) {
   const rounds: Round[] = [];
-  const s = await createStack({ agent: { script: agentScript(rounds) }, sandbox: { gitStatus: " M src/a.ts\0" } });
+  const s = await createStack({ agent: { script: agentScript(rounds) }, sandbox: { gitStatus: " M src/a.ts\0" }, ...(opts.fetch === undefined ? {} : { fetch: opts.fetch }) });
   const p = await s.project({ automation: "autopilot" });
   const patch = await s.api("PATCH", `/api/projects/${p.id}/settings`, { "review.agent": "advise", "review.followUpScope": opts.scope ?? "fix" });
   expect(patch.status).toBe(200);
@@ -71,6 +71,24 @@ async function twoRounds(opts: { scope?: "fix" | "full"; beforeSecond?: (s: Stac
   await waitFor(() => completeBodies(s).length >= 2 || undefined, 10000, "zweites Review-Ergebnis");
   const sinceSha = git(s.remote, "rev-parse", `refs/heads/quine/${t.id}~1`).trim();
   return { s, t, rounds, firstDiffs, sinceSha };
+}
+
+/** Fetch, das im Claim einer Folgerunde `followUp.sinceSha` ersetzt (simuliert einen Server, der keinen gültigen Commit nennt) */
+function claimWithSinceSha(sinceSha: string): typeof fetch {
+  const patch = (v: unknown): void => {
+    if (v === null || typeof v !== "object") return;
+    const o = v as Record<string, unknown>;
+    const f = o.followUp as { round?: string; sinceSha?: string } | undefined;
+    if (f?.round === "follow-up") f.sinceSha = sinceSha;
+    for (const child of Object.values(o)) patch(child);
+  };
+  return async (input, init) => {
+    const res = await fetch(input, init);
+    if (!String(input instanceof Request ? input.url : input).endsWith("/worker/claim") || res.status !== 200) return res;
+    const body = (await res.json()) as unknown;
+    patch(body);
+    return new Response(JSON.stringify(body), { status: res.status, headers: res.headers });
+  };
 }
 
 describe("JobRun.readChangedLines (Verdrahtung im Review-Lauf)", () => {
@@ -114,6 +132,15 @@ describe("JobRun.readChangedLines (Verdrahtung im Review-Lauf)", () => {
   it("Ausgabe über 5 MB: keine Angabe", async () => {
     const { s } = await twoRounds({ beforeSecond: (st) => void (st.sandbox.execOverride = (cmd) => (cmd.includes("diff") ? { code: 0, stdout: "x".repeat(5_000_001), stderr: "" } : undefined)) });
     expect(completeBodies(s)[1]?.review).not.toHaveProperty("changedLines");
+    await s.stop();
+  });
+
+  it("ungültiger sinceSha im Claim: git diff wird gar nicht aufgerufen, keine Angabe", async () => {
+    const { s, rounds } = await twoRounds({ fetch: claimWithSinceSha("HEAD~1; rm -rf /") });
+    expect(rounds[1]?.prompt).toBeDefined();
+    expect(diffCalls(s)).toHaveLength(0);
+    expect(completeBodies(s)[1]?.review).not.toHaveProperty("changedLines");
+    expect(s.outcomes.every((o) => o.outcome.kind === "completed")).toBe(true);
     await s.stop();
   });
 

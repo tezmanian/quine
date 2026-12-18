@@ -10,6 +10,18 @@ export const MAX_CHANGED_RANGES = 200;
 
 export type ChangedLines = Record<string, [number, number][]>;
 
+/**
+ * Commit, seit dem eine Folgerunde die geänderten Zeilen liest, oder `undefined`, wenn nichts zu lesen ist: erste Runde (bzw. kein
+ * `followUp` bei `full`), PR-Gruppe (`members`, ein `sinceSha` passt nicht für alle Repos) und kein gültiger Commit-Hash (geht als
+ * Argument an git, deshalb nur Hex).
+ */
+export function followUpSinceSha(review: { followUp?: { round: string; sinceSha?: string }; members?: unknown[] } | undefined): string | undefined {
+  const followUp = review?.followUp;
+  if (followUp?.round !== "follow-up" || (review?.members ?? []).length > 0) return undefined;
+  const sha = followUp.sinceSha ?? "";
+  return /^[0-9a-f]{7,64}$/i.test(sha) ? sha : undefined;
+}
+
 /** Pfad der neuen Seite aus `+++ b/pfad` (auch mit Anführungszeichen); `undefined` bei `/dev/null` (gelöschte Datei) */
 function newPath(line: string): string | undefined {
   return sidePath(line.slice(4), "b/");

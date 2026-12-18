@@ -30,7 +30,7 @@ import { ANALYSIS_FILE, ANSWERS_FILE, LEARNINGS_RESULT_FILE, MAX_ANALYSIS_BYTES,
 import { finishMerge, startMerge, type MergeEnv, type MergeStart } from "./merge.js";
 import { mergeCiHolds, type CiHold } from "./ci-files.js";
 import { MAX_PLAN_CHECK_BYTES, PLAN_CHECK_FILE, gapTextDe, normalizePlanPath, parsePlanCheck, planCheckItems, type PlanCheckItem, type PlanCheckReport } from "./plan-check.js";
-import { parseChangedLines, type ChangedLines } from "./changed-lines.js";
+import { followUpSinceSha, parseChangedLines, type ChangedLines } from "./changed-lines.js";
 import { PushError, PushRejectedError, SAFE_GIT_ARGS, assertCloneConfig, baseGitEnv, commitAndPush, runGit, scrubSecrets, type GitRunner } from "./push.js";
 import { runAutomationCommand, type AutomationRaw } from "./automation.js";
 import { ANALYZER_SERVER_ID, allowlistWithSkipped, analyzerAgentServer, describeServers, describeSkipped, isNonPublicHost, secretsOfServers, toAgentServers, type ResolvedMcpServer } from "./mcp-run.js";
@@ -2471,10 +2471,10 @@ export class JobRun {
    * bleibt die Angabe weg: Der Server stuft dann nichts herab. In der ersten Runde und bei PR-Gruppen gibt es nichts zu lesen.
    */
   private async readChangedLines(ws: Workspace): Promise<ChangedLines | undefined> {
-    const followUp = this.result.claim.review?.followUp;
-    if (followUp?.round !== "follow-up" || (this.result.claim.review?.members ?? []).length > 0 || !/^[0-9a-f]{7,64}$/i.test(followUp.sinceSha)) return undefined;
+    const sinceSha = followUpSinceSha(this.result.claim.review);
+    if (sinceSha === undefined) return undefined;
     try {
-      const diff = await ws.exec(["git", ...SAFE_GIT_ARGS, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", `${followUp.sinceSha}..HEAD`], { timeoutMs: 60_000 });
+      const diff = await ws.exec(["git", ...SAFE_GIT_ARGS, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-renames", `${sinceSha}..HEAD`], { timeoutMs: 60_000 });
       if (diff.code !== 0 || diff.stdout.length > 5_000_000) return undefined;
       return parseChangedLines(diff.stdout);
     } catch (error) {

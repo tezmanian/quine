@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { MAX_CHANGED_FILES, MAX_CHANGED_RANGES, parseChangedLines } from "../src/changed-lines.js";
+import {
+  followUpSinceSha,
+  MAX_CHANGED_FILES,
+  MAX_CHANGED_RANGES,
+  parseChangedLines,
+} from "../src/changed-lines.js";
 
 const diff = (...parts: string[]): string => parts.join("\n") + "\n";
 const file = (path: string, ...hunks: string[]): string => diff(`diff --git a/${path} b/${path}`, "index 111..222 100644", `--- a/${path}`, `+++ b/${path}`, ...hunks);
@@ -64,5 +69,27 @@ describe("parseChangedLines", () => {
     const hunks = Array.from({ length: MAX_CHANGED_RANGES + 1 }, (_, i) => `@@ -${i * 10 + 1} +${i * 10 + 1} @@`);
     const out = parseChangedLines(file("big.ts", ...hunks));
     expect(out?.["big.ts"]).toEqual([[1, MAX_CHANGED_RANGES * 10 + 1]]);
+  });
+});
+
+describe("followUpSinceSha (wann eine Folgerunde die geänderten Zeilen liest)", () => {
+  const sha = "a".repeat(40);
+  it("Folgerunde mit gültigem Commit: der Commit", () => {
+    expect(followUpSinceSha({ followUp: { round: "follow-up", sinceSha: sha } })).toBe(sha);
+    expect(followUpSinceSha({ followUp: { round: "follow-up", sinceSha: "abc1234" } })).toBe("abc1234");
+  });
+  it("erste Runde, kein followUp (full) oder kein Review: nichts", () => {
+    expect(followUpSinceSha({ followUp: { round: "first" } })).toBeUndefined();
+    expect(followUpSinceSha({})).toBeUndefined();
+    expect(followUpSinceSha(undefined)).toBeUndefined();
+  });
+  it("PR-Gruppe (members): nichts, auch mit gültigem Commit", () => {
+    expect(followUpSinceSha({ followUp: { round: "follow-up", sinceSha: sha }, members: [{ repoId: "web", headSha: sha, base: "main" }] })).toBeUndefined();
+    expect(followUpSinceSha({ followUp: { round: "follow-up", sinceSha: sha }, members: [] })).toBe(sha);
+  });
+  it("kein gültiger Commit-Hash (geht als Argument an git): nichts", () => {
+    for (const bad of ["", "HEAD~1", "abc12", "g".repeat(40), "a".repeat(65), `${sha} --output=/tmp/x`, "--all"]) {
+      expect(followUpSinceSha({ followUp: { round: "follow-up", sinceSha: bad } }), bad).toBeUndefined();
+    }
   });
 });
