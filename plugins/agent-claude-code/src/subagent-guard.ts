@@ -242,7 +242,10 @@ export const NOTIFICATION_ID_PATTERN = /<(?:tool[-_]use[-_]id|task[-_]id|agent[-
  * (`parent_tool_use_id` gesetzt) ist ein Verstoß; hat die CLI die Ablehnung des Hooks nicht eingehalten, bricht der Adapter den Lauf ab.
  * Ein Vordergrund-Aufruf endet mit seinem `tool_result`. Ein Hintergrund-Subagent (`run_in_background` im Aufruf oder Muster im Ergebnis) bleibt
  * aktiv, bis seine Abschlussmeldung (`<task-notification>` mit `tool_use_id` oder `agent_id`) im Stream steht. Ein Aufruf, bei dem weder
- * Vorder- noch Hintergrund sicher ist (`run_in_background` fehlt, kein Muster), zählt weiter (nie zu wenig); der Lauf-Ende gibt alles frei.
+ * Vorder- noch Hintergrund sicher ist (`run_in_background` fehlt, kein Muster), endet wie ein Vordergrund-Aufruf mit seinem `tool_result`
+ * (sonst bräche bei `max=1` jeder zweite gewöhnliche Aufruf den Lauf ab). Arbeitet ein so freigegebener Subagent danach weiter
+ * (`parent_tool_use_id` auf ihn), zählt er wieder; liegt er damit über der Grenze, ist das ein Verstoß. Abschlussmeldungen gelten nur aus
+ * Nachrichten der obersten Ebene (ohne `parent_tool_use_id`): Den Text eines Subagents bestimmt der Hauptagent über dessen Prompt.
  * Dieser Auswerter läuft im Host-Prozess und ist vom Agenten nicht erreichbar.
  */
 export class SubagentStreamMonitor {
@@ -253,6 +256,8 @@ export class SubagentStreamMonitor {
   private readonly background = new Set<string>();
   /** Aufrufe über der Grenze oder verschachtelt: der Hook muss sie ablehnen (`tool_result` mit `is_error`); sonst Verstoß */
   private readonly suspects = new Set<string>();
+  /** Mit dem `tool_result` freigegebene Aufrufe ohne sichere Art: arbeitet der Subagent danach weiter, zählt er wieder */
+  private readonly endedUnclear = new Set<string>();
   private anonymous = 0;
   constructor(private readonly max: number) {}
 
@@ -272,14 +277,20 @@ export class SubagentStreamMonitor {
     if (msg === null || typeof msg !== "object") return undefined;
     const m = msg as { type?: unknown; parent_tool_use_id?: unknown; message?: { content?: unknown } };
     const content = m.message?.content;
+    const parent = typeof m.parent_tool_use_id === "string" && m.parent_tool_use_id !== "" ? m.parent_tool_use_id : undefined;
     if (m.type === "user" && typeof content === "string") {
-      this.notify(content);
+      if (parent === undefined) this.notify(content);
       return undefined;
     }
     if (!Array.isArray(content)) return undefined;
-    const parent = typeof m.parent_tool_use_id === "string" && m.parent_tool_use_id !== "" ? m.parent_tool_use_id : undefined;
     // Ein Subagent, dessen Start hätte abgelehnt werden müssen, arbeitet tatsächlich: Umgehung des Hooks
     if (parent !== undefined && this.suspects.has(parent)) return "Subagent über der Obergrenze oder verschachtelt läuft trotz Ablehnung (Hook umgangen)";
+    // Ein ohne sichere Art freigegebener Aufruf arbeitet weiter: er lief doch im Hintergrund und zählt wieder
+    if (parent !== undefined && this.endedUnclear.delete(parent)) {
+      if (this.active.size >= this.max) return "Subagent läuft nach seinem tool_result weiter und überschreitet die Obergrenze";
+      this.active.set(parent, new Set([parent]));
+      this.background.add(parent);
+    }
     for (const block of content as Array<Record<string, unknown>>) {
       if (block === null || typeof block !== "object") continue;
       if (m.type === "assistant" && block.type === "tool_use" && typeof block.name === "string" && SUBAGENT_TOOLS.includes(block.name)) {
@@ -299,19 +310,21 @@ export class SubagentStreamMonitor {
         } else if (this.active.has(id)) {
           this.result(id, block);
         }
-      } else if (m.type === "user" && block.type === "text" && typeof block.text === "string") {
+      } else if (m.type === "user" && block.type === "text" && typeof block.text === "string" && parent === undefined) {
         this.notify(block.text);
       }
     }
     return undefined;
   }
 
-  /** `tool_result` eines gezählten Aufrufs: Fehler und sicherer Vordergrund enden ihn, Hintergrund und Unklares bleiben aktiv */
+  /** `tool_result` eines gezählten Aufrufs: Fehler und Vordergrund enden ihn, ein erkannter Hintergrundstart bleibt bis zur Abschlussmeldung aktiv */
   private result(id: string, block: Record<string, unknown>): void {
     const text = resultText(block.content);
     const isBackground = this.background.has(id) || BACKGROUND_RESULT_PATTERNS.some((p) => p.test(text));
-    if (block.is_error === true || (this.foreground.has(id) && !isBackground)) {
+    if (block.is_error === true || !isBackground) {
+      const unclear = block.is_error !== true && !this.foreground.has(id);
       this.release(id);
+      if (unclear) this.endedUnclear.add(id);
       return;
     }
     if (isBackground) this.background.add(id);

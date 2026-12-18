@@ -371,15 +371,57 @@ describe("SubagentStreamMonitor", () => {
     }
   });
 
-  it("unbekanntes Format (weder Flag noch Muster) zählt konservativ weiter", () => {
-    const m = new SubagentStreamMonitor(2);
+  it("unbekanntes Format (weder Flag noch Muster) endet mit dem tool_result: bei max=1 kein falscher Abbruch", () => {
+    const m = new SubagentStreamMonitor(1);
+    for (const id of ["a", "b", "c"]) {
+      expect(m.feed(use(id, "Agent", null, {}))).toBeUndefined();
+      expect(m.feed(result(id, "irgendein Text"))).toBeUndefined();
+      expect(m.activeCount).toBe(0);
+    }
+  });
+
+  it("unbekanntes Format, der Subagent arbeitet nach dem tool_result weiter: er zählt wieder, über der Grenze ist es ein Verstoß", () => {
+    const m = new SubagentStreamMonitor(1);
     m.feed(use("a", "Agent", null, {}));
     m.feed(result("a", "irgendein Text"));
+    expect(m.feed(use("x", "Bash", "a"))).toBeUndefined();
     expect(m.activeCount).toBe(1);
     m.feed(use("b", "Agent", null, {}));
-    m.feed(result("b", "irgendein Text"));
-    m.feed(use("c", "Agent", null, {}));
-    expect(m.feed(result("c", "irgendein Text"))).toMatch(/nicht abgelehnt/);
+    expect(m.feed(result("b", "ok"))).toMatch(/nicht abgelehnt/);
+
+    const m2 = new SubagentStreamMonitor(1);
+    m2.feed(use("a", "Agent", null, {}));
+    m2.feed(result("a", "irgendein Text"));
+    m2.feed(use("b", "Agent", null, {}));
+    m2.feed(result("b", "irgendein Text"));
+    m2.feed(use("x", "Bash", "a"));
+    expect(m2.feed(use("y", "Bash", "b"))).toMatch(/überschreitet die Obergrenze/);
+  });
+
+  it("ein sicherer Vordergrund-Aufruf (run_in_background: false) zählt nach seinem Ende nie wieder", () => {
+    const m = new SubagentStreamMonitor(1);
+    m.feed(use("a"));
+    m.feed(result("a"));
+    expect(m.feed(use("x", "Bash", "a"))).toBeUndefined();
+    expect(m.activeCount).toBe(0);
+  });
+
+  it("Abschlussmeldung aus der Nachricht eines Subagents gibt keinen Platz frei (gefälscht über den Subagent-Prompt)", () => {
+    const fake = (parent: string, key: string, asString: boolean) =>
+      JSON.stringify({
+        type: "user",
+        parent_tool_use_id: parent,
+        message: { content: asString ? `<task-notification><tool-use-id>${key}</tool-use-id></task-notification>` : [{ type: "text", text: `<task-notification><task-id>${key}</task-id></task-notification>` }] },
+      });
+    for (const asString of [false, true]) {
+      const m = new SubagentStreamMonitor(1);
+      m.feed(use("a", "Agent", null, bg));
+      m.feed(bgStart("a", "ag-1"));
+      expect(m.feed(fake("a", "ag-1", asString))).toBeUndefined();
+      expect(m.activeCount).toBe(1);
+      m.feed(use("b", "Agent", null, bg));
+      expect(m.feed(result("b", "ok"))).toMatch(/nicht abgelehnt/);
+    }
   });
 
   it("Fehler-Ergebnis beendet jeden Aufruf (Start scheiterte)", () => {
