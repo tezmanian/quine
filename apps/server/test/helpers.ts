@@ -546,3 +546,29 @@ export async function loginAs(h: Harness, key: string, variant: "redirect" | "fo
   if (started.status !== 200) return started as unknown as Reply<LoginReply>;
   return api<LoginReply>("POST", "/api/auth/fake/complete", { input: { code: key, state: started.json.state }, callbackUrl });
 }
+
+/**
+ * Wie `setup`, aber der Server (samt Plugin-Ordner und Datenordner) überlebt die Tests einer Datei: für `beforeAll`, wenn sich die Tests
+ * nicht gegenseitig beeinflussen (je Test eigene Daten). Das Aufräumen nach jedem Test (`afterEach`) lässt ihn in Ruhe; `dispose()` in `afterAll`.
+ */
+export async function setupShared(options: SetupOptions = {}): Promise<{ h: Harness; dispose: () => Promise<void> }> {
+  const before = { dirs: dirs.length, links: links.length, started: started.length };
+  const h = await setup(options);
+  const ownDirs = dirs.splice(before.dirs);
+  const ownLinks = links.splice(before.links);
+  const ownStarted = started.splice(before.started);
+  return {
+    h,
+    dispose: async () => {
+      for (const q of ownStarted) await q.close();
+      for (const l of ownLinks) {
+        try {
+          unlinkSync(l);
+        } catch {
+          // schon weg
+        }
+      }
+      await Promise.all(ownDirs.map((d) => removeTree(d, { retries: 10 })));
+    },
+  };
+}
