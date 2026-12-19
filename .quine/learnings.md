@@ -180,3 +180,42 @@ Security guards and hooks must fail closed on every error (missing node, unreada
 - Belege: E314, E319, E326, E330
 
 When adding prompt blocks, check them against the other blocks of the same prompt (commitOrder, testsOrder, checks.mode, commit message style) for contradictions, apply them only in the intended mode, and test each mode's prompt.
+
+### guard-config-not-agent-writable
+- Rollen: planner, implementer, reviewer
+- Pfad: plugins/agent-*/**, apps/worker/**
+- Seit: 2026-12-19
+- Belege: E349, E355
+
+Before claiming a limit or hook is out of the agent's reach, check every settings source the CLI loads (e.g. --setting-sources project reads the worktree's .claude/settings.json: env, disableAllHooks); pin or override those keys and test that a worktree settings file cannot loosen them.
+
+### tightened-bounds-all-paths
+- Rollen: implementer, reviewer
+- Pfad: apps/server/**, apps/web/**
+- Seit: 2026-12-19
+- Belege: E358, E360
+
+When tightening a schema bound or default (e.g. maxSubagents max 4), apply the same clamp on load, import of older exports and API; update existing tests that still use old values so they exercise the intended gate, and test each path.
+
+### form-save-keeps-hidden-overrides
+- Rollen: planner, implementer, reviewer
+- Pfad: apps/web/**
+- Seit: 2026-12-19
+- Belege: E362, E363, E364
+
+In settings forms, validate a field only if it was submitted; fields hidden because a capability is unsupported or unknown must keep their stored overrides, not be cleared or block saving. Test through the save action with a stored value, not only the helper.
+
+### regression-tests-must-fail-without-fix
+- Rollen: implementer, reviewer
+- Seit: 2026-12-19
+- Belege: E360, E361, E364
+
+Each regression or guard test must fail without the fix: order inputs so the spoofed or edge case is hit first, and make the stored state really exercise the gate under test; verify by reverting the fix mentally or actually.
+
+### decision-docs-no-security-loosening
+- Rollen: planner, implementer, reviewer
+- Pfad: docs/decisions/**
+- Seit: 2026-12-19
+- Belege: E351, E352, E353, E354
+
+In decision drafts, cross-check every section against the stated security rules (e.g. https required for credential output, not switchable) and existing decisions; do not add sections outside the approved plan, and use existing audit actions correctly.
