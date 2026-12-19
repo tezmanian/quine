@@ -112,8 +112,10 @@
       "invokeSkills": "Invoke skills explicitly",
       "invokeSkillsHelp": "The agent calls available skills first.",
       "subagents": "Subagents",
-      "subagentsHelp": "The agent may start sub-agents (same sandbox and rights).",
+      "subagentsHelp": "The agent may start sub-agents (planner, plan critic and reviewer only; same sandbox and rights).",
+      "subagentsRoleBlocked": "Subagents are not available for this role.",
       "maxSubagents": "At most at once",
+      "maxSubagentsHelp": "1 to {max}. In the worst case, worker concurrency × (1 + maximum) processes run at once.",
       "enabled": "Active",
       "enabledHelp": "Disabled agents stay saved but do not run."
     },
@@ -168,7 +170,8 @@
       "name": "The name is required (at most 80 characters).",
       "focusLength": "The focus may be at most 200 characters.",
       "promptLength": "The additional prompt may be at most 8000 characters.",
-      "maxSubagents": "Subagents: a whole number from 1 to 8.",
+      "maxSubagents": "Subagents: a whole number from 1 to 4.",
+      "subagentsRole": "Subagents are not available for this role.",
       "focusRequired": "With several active agents in this role, the focus is required.",
       "tooMany": "At most 5 active agents per role.",
       "mcpTooMany": "At most 5 MCP servers per agent."

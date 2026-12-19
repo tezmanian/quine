@@ -683,7 +683,7 @@ export async function saveAgentAction(_prev: ActionState | undefined, form: Form
       return { ok: false, error: Object.values(fieldErrors).join(" "), fieldErrors };
     }
     const plugin = values.plugin ?? current?.plugin ?? view.defaults[role].plugin;
-    const vis = fieldVisibility(capabilitiesOf(plugins, plugin));
+    const vis = fieldVisibility(capabilitiesOf(plugins, plugin), role);
     const hidden = AGENT_FIELDS.filter((f) => !visibleFields(vis).includes(f));
     const entry = entryFromForm({ id, role, defaults: view.defaults[role], values, ...(current ? { current } : {}), unsupported: hidden });
     const result = isNew ? await api.addProjectAgent(projectId, { agent: entry }) : await api.putProjectAgents(projectId, entriesOf(view.agents).map((e) => (e.id === id ? entry : e)), formVersion(form));

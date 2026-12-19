@@ -109,10 +109,51 @@ describe("Formular → Eintrag", () => {
   });
 });
 
+describe("Subagents je Rolle und Fähigkeit", () => {
+  it.each(["planner", "plan-critic", "reviewer"] as const)("%s: sichtbar mit Fähigkeit", (role) => {
+    const vis = fieldVisibility({ subagents: true }, role);
+    expect(visibleFields(vis)).toEqual(expect.arrayContaining(["subagents", "maxSubagents"]));
+    expect(vis.subagentsRoleBlocked).toBe(false);
+  });
+  it.each(["implementer", "answerer", "ci-fixer", "conflict-resolver", "learner"] as const)("%s: ausgeblendet, Hinweis", (role) => {
+    const vis = fieldVisibility({ subagents: true }, role);
+    expect(visibleFields(vis)).not.toContain("subagents");
+    expect(visibleFields(vis)).not.toContain("maxSubagents");
+    expect(vis.subagentsRoleBlocked).toBe(true);
+  });
+  it("ohne Fähigkeit nie sichtbar und kein Rollenhinweis", () => {
+    for (const caps of [{ subagents: false }, {}, undefined]) {
+      const vis = fieldVisibility(caps, "planner");
+      expect(vis.subagents).toBe(false);
+      expect(vis.subagentsRoleBlocked).toBe(false);
+      expect(fieldVisibility(caps, "implementer").subagentsRoleBlocked).toBe(false);
+    }
+  });
+  it("prüft maxSubagents 1 bis 4 wie der Server", () => {
+    const check = (n: number) => validateAgentForm({ name: "x", maxSubagents: n }, { role: "planner", otherActive: 0 }).maxSubagents;
+    for (const n of [1, 4]) expect(check(n)).toBeUndefined();
+    for (const n of [0, 5, 8, 1.5, Number.NaN]) expect(check(n)).toBe("maxSubagents");
+  });
+  it("subagents on bei unerlaubter Rolle ist ein Fehler", () => {
+    expect(validateAgentForm({ name: "x", subagents: "on" }, { role: "implementer", otherActive: 0 }).subagents).toBe("subagentsRole");
+    expect(validateAgentForm({ name: "x", subagents: "off" }, { role: "implementer", otherActive: 0 }).subagents).toBeUndefined();
+    expect(validateAgentForm({ name: "x", subagents: "on" }, { role: "reviewer", otherActive: 0 }).subagents).toBeUndefined();
+  });
+  it("entryFromForm setzt ein altes on bei unerlaubter Rolle auf off (Eintrag ohne Überschreibung)", () => {
+    const current = { ...base, id: "i", role: "implementer", hash: "h", subagents: "on", overridden: ["subagents"] } as unknown as AgentView;
+    const entry = entryFromForm({ id: "i", role: "implementer", defaults: base, values: {}, current, unsupported: ["subagents", "maxSubagents"] });
+    expect(entry).toEqual({ id: "i", role: "implementer" });
+    const other = entryFromForm({ id: "i", role: "implementer", defaults: { ...base, subagents: "on" }, values: {}, current, unsupported: [] });
+    expect(other.subagents).toBe("off");
+  });
+});
+
 describe("Sichtbarkeit nach capabilities", () => {
-  it("ohne Angaben ist alles sichtbar", () => {
+  it("ohne Angaben ist alles sichtbar, nur Subagents nicht (fail closed)", () => {
     const vis = fieldVisibility(undefined);
-    expect(visibleFields(vis)).toEqual(["name", "plugin", "model", "effort", "focus", "prompt", "skills", "invokeSkills", "subagents", "maxSubagents", "mcpServers", "enabled"]);
+    expect(visibleFields(vis)).toEqual(["name", "plugin", "model", "effort", "focus", "prompt", "skills", "invokeSkills", "mcpServers", "enabled"]);
+    expect(visibleFields(fieldVisibility({}, "planner"))).not.toContain("subagents");
+    expect(visibleFields(fieldVisibility({ subagents: true }))).toEqual(["name", "plugin", "model", "effort", "focus", "prompt", "skills", "invokeSkills", "subagents", "maxSubagents", "mcpServers", "enabled"]);
     expect(vis.efforts).toEqual(["low", "medium", "high"]);
   });
 
@@ -194,6 +235,7 @@ describe("Prüfung des Formulars", () => {
     expect(validateAgentForm({ name: "" }, { role: "planner", otherActive: 0 }).name).toBe("name");
     expect(validateAgentForm({ name: "x", prompt: "a".repeat(8001) }, { role: "planner", otherActive: 0 }).prompt).toBe("promptLength");
     expect(validateAgentForm({ name: "x", maxSubagents: 9 }, { role: "planner", otherActive: 0 }).maxSubagents).toBe("maxSubagents");
+    expect(validateAgentForm({ name: "x", maxSubagents: 5 }, { role: "planner", otherActive: 0 }).maxSubagents).toBe("maxSubagents");
     expect(validateAgentForm({ name: "x", focus: "s" }, { role: "reviewer", otherActive: 5 }).enabled).toBe("tooMany");
   });
 

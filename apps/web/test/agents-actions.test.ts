@@ -4,6 +4,7 @@ const putProjectAgents = vi.fn();
 const getProjectAgents = vi.fn();
 const putAgentDefaults = vi.fn();
 const revalidatePath = vi.fn();
+const listPlugins = vi.fn();
 vi.mock("next/cache", () => ({ revalidatePath: (...a: unknown[]) => revalidatePath(...a) }));
 vi.mock("next/headers", () => ({ cookies: vi.fn(), headers: vi.fn() }));
 vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
@@ -11,7 +12,7 @@ vi.mock("@/lib/api", () => ({
   putProjectAgents: (...a: unknown[]) => putProjectAgents(...a),
   getProjectAgents: (...a: unknown[]) => getProjectAgents(...a),
   putAgentDefaults: (...a: unknown[]) => putAgentDefaults(...a),
-  listPlugins: async () => [],
+  listPlugins: (...a: unknown[]) => listPlugins(...a),
 }));
 
 const { arrangeAgentAction, saveAgentDefaultsAction } = await import("@/app/actions");
@@ -33,6 +34,8 @@ beforeEach(() => {
   getProjectAgents.mockReset();
   putAgentDefaults.mockReset();
   revalidatePath.mockReset();
+  listPlugins.mockReset();
+  listPlugins.mockResolvedValue([]);
   getProjectAgents.mockResolvedValue({ projectId: "p", version: "neu", inherited: false, agents: [agent("a", "planner"), agent("b", "planner")], defaults, problems: [], skillSources: { paths: [], names: [] } });
 });
 
@@ -110,5 +113,62 @@ describe("Agenten-Aktionen: MCP-Server", () => {
     expect(r.ok).toBe(false);
     expect(r.fieldErrors?.["mcpServers"]).toContain("5");
     expect(putProjectAgents).not.toHaveBeenCalled();
+  });
+});
+
+describe("Agenten-Aktionen: Subagents", () => {
+  const withCaps = (subagents: boolean) => listPlugins.mockResolvedValue([{ name: "agent-claude-code", extensionPoint: "agent", status: "loaded", capabilities: { subagents } }]);
+  const setup = (role: string) => getProjectAgents.mockResolvedValue({ projectId: "p", version: "neu", inherited: false, agents: [agent("a", role)], defaults, problems: [], skillSources: { paths: [], names: [] } });
+  const send = async (fields: string, extra: Record<string, string>) => {
+    const { saveAgentAction: save } = await import("@/app/actions");
+    return save(undefined, form({ projectId: "p", agentId: "a", fields, ...extra }));
+  };
+
+  it("maxSubagents 5 ergibt den Feldfehler 1 bis 4", async () => {
+    withCaps(true);
+    setup("planner");
+    const r = await send("maxSubagents", { maxSubagents: "5" });
+    expect(r.ok).toBe(false);
+    expect(r.fieldErrors?.["maxSubagents"]).toContain("1 bis 4");
+    expect(putProjectAgents).not.toHaveBeenCalled();
+  });
+
+  it("maxSubagents 4 wird gespeichert", async () => {
+    withCaps(true);
+    setup("planner");
+    putProjectAgents.mockResolvedValue({});
+    const r = await send("subagents,maxSubagents", { subagents: "on", maxSubagents: "4" });
+    expect(r, JSON.stringify(r)).toMatchObject({ ok: true });
+    const list = putProjectAgents.mock.calls[0]?.[1] as { id: string; subagents?: string; maxSubagents?: number }[];
+    expect(list[0]).toMatchObject({ subagents: "on", maxSubagents: 4 });
+  });
+
+  it("Rolle ohne Subagents: Felder werden nicht in den Eintrag geschrieben", async () => {
+    withCaps(true);
+    setup("implementer");
+    putProjectAgents.mockResolvedValue({});
+    const r = await send("name", { name: "Neu" });
+    expect(r, JSON.stringify(r)).toMatchObject({ ok: true });
+    const list = putProjectAgents.mock.calls[0]?.[1] as Record<string, unknown>[];
+    expect(list[0]).not.toHaveProperty("subagents");
+    expect(list[0]).not.toHaveProperty("maxSubagents");
+  });
+
+  it("Rolle ohne Subagents: subagents on im Formular wird abgelehnt", async () => {
+    withCaps(true);
+    setup("implementer");
+    const r = await send("subagents", { subagents: "on" });
+    expect(r.ok).toBe(false);
+    expect(r.fieldErrors?.["subagents"]).toBeDefined();
+    expect(putProjectAgents).not.toHaveBeenCalled();
+  });
+
+  it("ohne Fähigkeit des Plugins werden die Felder nicht geschrieben", async () => {
+    withCaps(false);
+    setup("planner");
+    putProjectAgents.mockResolvedValue({});
+    await send("name,subagents,maxSubagents", { name: "Neu", subagents: "on", maxSubagents: "2" });
+    const list = putProjectAgents.mock.calls[0]?.[1] as Record<string, unknown>[];
+    expect(list[0]).not.toHaveProperty("subagents");
   });
 });

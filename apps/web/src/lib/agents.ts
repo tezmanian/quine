@@ -20,6 +20,15 @@ export const MAX_FOCUS_LENGTH = 200;
 export const MAX_PROMPT_LENGTH = 8000;
 export const MAX_NAME_LENGTH = 80;
 export const AGENT_ID_PATTERN = /^[a-z0-9-]{1,40}$/;
+/** Rollen, die Subagents nutzen dürfen (alphabetisch, ein Eintrag je Zeile); Spiegel von `SUBAGENT_ROLES` in `apps/server/src/agents.ts` (`subagents-web-mirror.test.ts`) */
+export const SUBAGENT_ROLES: readonly AgentRoleId[] = [
+  "plan-critic",
+  "planner",
+  "reviewer",
+];
+/** Obergrenze von `maxSubagents`; Spiegel von `MAX_SUBAGENTS` im Server */
+export const MAX_SUBAGENTS = 4;
+export const isSubagentRole = (role: AgentRoleId): boolean => SUBAGENT_ROLES.includes(role);
 export const EFFORTS = ["low", "medium", "high"] as const;
 
 export type GroupKind = "parallel" | "fallback" | "single";
@@ -93,7 +102,7 @@ function withField(entry: ProjectAgentEntry, field: AgentField, value: AgentFiel
   return copy as ProjectAgentEntry;
 }
 
-/** Sichtbare Felder je Plugin (Entscheidung 0036, Abschnitt 8): ohne `capabilities` ist alles sichtbar */
+/** Sichtbare Felder je Plugin (Entscheidung 0036, Abschnitt 8): Subagents nur mit ausdrücklicher Fähigkeit und erlaubter Rolle */
 export interface FieldVisibility {
   model: boolean;
   effort: boolean;
@@ -103,14 +112,22 @@ export interface FieldVisibility {
   invokeSkills: boolean;
   subagents: boolean;
   maxSubagents: boolean;
+  /** Das Plugin kann Subagents, die Rolle darf sie aber nicht: die Oberfläche zeigt nur einen Hinweis */
+  subagentsRoleBlocked: boolean;
   /** Zuordnung von MCP-Servern: nur wenn das Plugin Server per HTTP kann (`mcpHttp`) */
   mcpServers: boolean;
 }
 
-export function fieldVisibility(caps: PluginCapabilities | undefined): FieldVisibility {
+/**
+ * Subagents-Felder nur, wenn das Plugin sie ausdrücklich kann (`caps.subagents === true`, fail closed: ohne Angabe unsichtbar)
+ * und die Rolle sie nutzen darf. Ohne Rolle (`undefined`) entfällt nur die Rollenprüfung.
+ */
+export function fieldVisibility(caps: PluginCapabilities | undefined, role?: AgentRoleId): FieldVisibility {
   const efforts = caps?.efforts === undefined ? [...EFFORTS] : EFFORTS.filter((e) => caps.efforts?.includes(e));
   const skills = caps?.skills !== false;
-  const subagents = caps?.subagents !== false;
+  const pluginSubagents = caps?.subagents === true;
+  const roleAllowed = role === undefined || isSubagentRole(role);
+  const subagents = pluginSubagents && roleAllowed;
   return {
     model: caps?.models === undefined || caps.models.length > 0,
     effort: efforts.length > 0,
@@ -119,6 +136,7 @@ export function fieldVisibility(caps: PluginCapabilities | undefined): FieldVisi
     invokeSkills: skills,
     subagents,
     maxSubagents: subagents,
+    subagentsRoleBlocked: pluginSubagents && !roleAllowed,
     mcpServers: caps?.mcpHttp !== false,
   };
 }
@@ -265,7 +283,8 @@ export function validateAgentForm(values: AgentFormValues, ctx: FormContext): Fo
   if (values.focus !== undefined && values.focus.length > MAX_FOCUS_LENGTH) errors.focus = "focusLength";
   if (values.prompt !== undefined && values.prompt.length > MAX_PROMPT_LENGTH) errors.prompt = "promptLength";
   if (values.mcpServers !== undefined && values.mcpServers.length > MAX_SERVERS_PER_AGENT) errors.mcpServers = "mcpTooMany";
-  if (values.maxSubagents !== undefined && !(Number.isInteger(values.maxSubagents) && values.maxSubagents >= 1 && values.maxSubagents <= 8)) errors.maxSubagents = "maxSubagents";
+  if (values.maxSubagents !== undefined && !(Number.isInteger(values.maxSubagents) && values.maxSubagents >= 1 && values.maxSubagents <= MAX_SUBAGENTS)) errors.maxSubagents = "maxSubagents";
+  if (values.subagents === "on" && !isSubagentRole(ctx.role)) errors.subagents = "subagentsRole";
   if (values.enabled !== false && PARALLEL_ROLES.includes(ctx.role) && ctx.otherActive >= 1 && (values.focus ?? "") === "" && errors.focus === undefined) errors.focus = "focusRequired";
   if (values.enabled !== false && ctx.otherActive + 1 > MAX_ACTIVE_PER_ROLE) errors.enabled = "tooMany";
   return errors;
@@ -283,8 +302,10 @@ export function entryFromForm(args: { id: string; role: AgentRoleId; defaults: A
   const { id, role, defaults, values, current, unsupported = [] } = args;
   const entry: Record<string, unknown> = { id, role };
   for (const field of AGENT_FIELDS) {
-    if (unsupported.includes(field)) continue;
-    const value = field in values ? values[field] : current && isOverridden(current, field) ? current[field] : undefined;
+    // Ein altes `on` bei einer Rolle ohne Subagents wird auf `off` gesetzt (der Server lehnt `on` dort ab, das Formular zeigt keinen Schalter)
+    const forcedOff = field === "subagents" && !isSubagentRole(role);
+    if (unsupported.includes(field) && !forcedOff) continue;
+    const value = forcedOff ? "off" : field in values ? values[field] : current && isOverridden(current, field) ? current[field] : undefined;
     if (value === undefined || (Array.isArray(value) && Array.isArray(defaults[field]) ? sameIds(value, defaults[field] as string[]) : value === defaults[field])) continue;
     entry[field] = value;
   }
