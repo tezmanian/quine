@@ -14,7 +14,7 @@ Teil 1 = Härtung, Rollenprüfung, Obergrenze 4, Freigabe fail closed. Web, Text
 
 ## 3. Altwerte 5–8 für `maxSubagents`
 
-Die Obergrenze sinkt von 8 auf 4 (Entscheidung, Abschnitt 4, Offener Punkt 2, Annahme). Gespeicherte Werte über 4 werden beim Laden der Agentendateien und beim claim geklemmt, nicht abgelehnt; nur das Schreiben prüft streng. Die Web-Oberfläche (`apps/web`) validiert noch 1–8 und sagt „1 bis 8“ (`messages/de/agents.json`); das gehört zum Folge-Ticket (Web). Bis dahin lehnt der Server 5–8 beim Speichern mit 400 ab.
+Die Obergrenze sinkt von 8 auf 4 (Entscheidung, Abschnitt 4, Offener Punkt 2, Annahme). Gespeicherte Werte über 4 werden beim Laden der Agentendateien und beim claim geklemmt, nicht abgelehnt; nur das Schreiben prüft streng. Der Import älterer Exportdateien klemmt ebenso (statt den Agenten als „Ungültiger Agent in der Datei“ zu verwerfen); `subagents: on` bei einer Rolle ohne Subagents wird dort zu `off`. Die Web-Oberfläche (`apps/web`) validiert noch 1–8 und sagt „1 bis 8“ (`messages/de/agents.json`); das gehört zum Folge-Ticket (Web). Bis dahin lehnt der Server 5–8 beim Speichern mit 400 ab.
 
 ## 4. Rollen
 

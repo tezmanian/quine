@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Run } from "@quine/plugin-sdk";
@@ -278,9 +279,20 @@ describe("claim: Subagents (Entscheidung 0036, Baustein E)", () => {
 
   it("on und Grenze kommen nur mit der Fähigkeit des Plugins; der Hash ändert sich", async () => {
     const off = await claimWith({ subagents: true }, {});
-    const on = await claimWith({ subagents: true }, { subagents: "on", maxSubagents: 5 });
-    expect(on).toMatchObject({ subagents: "on", maxSubagents: 5 });
+    const on = await claimWith({ subagents: true }, { subagents: "on", maxSubagents: 4 });
+    expect(on).toMatchObject({ subagents: "on", maxSubagents: 4 });
     expect(on.hash).not.toBe(off.hash);
+  });
+
+  it("gespeicherter Altwert 5 wird auf 4 geklemmt, on bleibt", async () => {
+    const h = await setup();
+    const p = await h.project();
+    h.quine.plugins.capabilitiesOf = () => ({ subagents: true });
+    await writeFile(join(h.dataDir, "agents.json"), JSON.stringify({ version: 1, defaults: { planner: { subagents: "on", maxSubagents: 5 } } }));
+    await h.quine.agents.load();
+    await h.task(p.id);
+    const o = (await h.claim({ kinds: ["plan"] }))?.agentOptions as { subagents?: string; maxSubagents?: number };
+    expect(o).toMatchObject({ subagents: "on", maxSubagents: 4 });
   });
 
   it.each([[{ subagents: false }], [{}], [undefined]])("Plugin ohne Fähigkeit (%j): off (fail closed)", async (caps) => {

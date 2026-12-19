@@ -110,6 +110,13 @@ describe("Speicher", () => {
     expect(again.getDefaults().planner.model).toBe("a");
     expect(await again.projectAgents("p")).toEqual([{ id: "planner", role: "planner" }]);
   });
+  it("gespeicherter Altwert 5–8 wird geklemmt, subagents on bleibt", async () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, "agents.json"), JSON.stringify({ version: 1, defaults: { planner: { subagents: "on", maxSubagents: 5 } } }));
+    const s = new AgentStore({ dataDir: dir, log: silentLogger });
+    await s.load();
+    expect(s.getDefaults().planner).toMatchObject({ subagents: "on", maxSubagents: 4 });
+  });
   it("beschädigte Datei gilt als leer, mit Warnung", async () => {
     const dir = tempDir();
     writeFileSync(join(dir, "agents.json"), "{kaputt");

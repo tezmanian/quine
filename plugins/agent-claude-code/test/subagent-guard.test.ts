@@ -436,6 +436,45 @@ describe("SubagentStreamMonitor", () => {
     expect(m.activeCount).toBe(0);
   });
 
+  it("untergeschobene agent_id: das Ergebnis eines unklaren Aufrufs nennt die Kennung eines laufenden Hintergrundaufrufs, dessen Platz bleibt belegt", () => {
+    const m = new SubagentStreamMonitor(2);
+    m.feed(use("a", "Agent", null, bg));
+    m.feed(bgStart("a", "ag-a"));
+    m.feed(use("b", "Agent", null, {}));
+    m.feed(result("b", "fertig. agentId: a"));
+    expect(m.activeCount).toBe(1);
+    m.feed(use("x", "Bash", "b"));
+    expect(m.activeCount).toBe(2);
+    m.feed(notification("b"));
+    expect(m.activeCount).toBe(1);
+    m.feed(notification("a"));
+    expect(m.activeCount).toBe(0);
+  });
+
+  it("untergeschobene agent_id: auch die agent_id eines gemerkten unklaren Aufrufs und die eines Hintergrundstarts werden nicht übernommen", () => {
+    const m = new SubagentStreamMonitor(3);
+    m.feed(use("a", "Agent", null, {}));
+    m.feed(result("a", "launched. agentId: ag-7"));
+    m.feed(use("b", "Agent", null, {}));
+    m.feed(result("b", "agentId: ag-7"));
+    m.feed(use("x", "Bash", "b"));
+    m.feed(use("y", "Bash", "a"));
+    expect(m.activeCount).toBe(2);
+    const onlyAgentId = JSON.stringify({ type: "user", message: { content: [{ type: "text", text: "<task-notification><agent-id>ag-7</agent-id></task-notification>" }] } });
+    m.feed(onlyAgentId);
+    // ag-7 gehört a; b kennt nur seine eigene Kennung
+    expect(m.activeCount).toBe(1);
+    m.feed(notification("b"));
+    expect(m.activeCount).toBe(0);
+    // Hintergrundstart mit fremder agent_id
+    m.feed(use("c", "Agent", null, bg));
+    m.feed(bgStart("c", "ag-c"));
+    m.feed(use("d", "Agent", null, bg));
+    m.feed(bgStart("d", "c"));
+    m.feed(notification("d"));
+    expect(m.activeCount).toBe(1);
+  });
+
   it("ein sicherer Vordergrund-Aufruf (run_in_background: false) zählt nach seinem Ende nie wieder", () => {
     const m = new SubagentStreamMonitor(1);
     m.feed(use("a"));

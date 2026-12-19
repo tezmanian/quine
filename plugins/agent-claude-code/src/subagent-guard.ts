@@ -323,6 +323,8 @@ export class SubagentStreamMonitor {
   /**
    * `tool_result` eines gezählten Aufrufs: Fehler und sicherer Vordergrund enden ihn, ein erkannter Hintergrundstart bleibt bis zur Abschlussmeldung aktiv.
    * Ein Aufruf ohne sichere Art (kein `run_in_background`, kein Muster) endet ebenfalls mit dem `tool_result`, wird aber mit seinen Kennungen gemerkt (`endedUnclear`).
+   * Der Text des `tool_result` ist vom Hauptagenten steuerbar (Antwort des Subagents), die gelesene `agent_id` daher nur ein Hinweis (Regel fail closed):
+   * Sie wird nur übernommen, wenn sie keinem anderen aktiven oder gemerkten Aufruf gehört; sonst bliebe nur die eigene tool_use-Kennung.
    */
   private result(id: string, block: Record<string, unknown>): void {
     const text = resultText(block.content);
@@ -331,14 +333,24 @@ export class SubagentStreamMonitor {
       const unclear = block.is_error !== true && !this.foreground.has(id);
       const ids = new Set(this.active.get(id) ?? []);
       const late = AGENT_ID_PATTERN.exec(text)?.[1];
-      if (late !== undefined) ids.add(late);
+      if (late !== undefined && !this.claimedBy(late, id)) ids.add(late);
       this.release(id);
       if (unclear) this.endedUnclear.set(id, ids);
       return;
     }
     if (isBackground) this.background.add(id);
     const agentId = AGENT_ID_PATTERN.exec(text)?.[1];
-    if (agentId !== undefined) this.active.get(id)?.add(agentId);
+    if (agentId !== undefined && !this.claimedBy(agentId, id)) this.active.get(id)?.add(agentId);
+  }
+
+  /** Gehört die Kennung schon einem anderen aktiven oder gemerkten Aufruf (Schlüssel oder gemerkte Kennung)? */
+  private claimedBy(candidate: string, except: string): boolean {
+    for (const map of [this.active, this.endedUnclear]) {
+      for (const [key, names] of map) {
+        if (key !== except && (key === candidate || names.has(candidate))) return true;
+      }
+    }
+    return false;
   }
 
   /** Abschlussmeldung: gibt jeden gezählten Aufruf frei, dessen Kennung im Text steht */

@@ -39,7 +39,7 @@ describe("quine-plugin.json", () => {
     if (SUBAGENTS_ENABLED) expect(hasProof).toBe(true);
     // Ohne Beleg bleibt alles aus; der Abschnitt „Baustein E: unbelegt“ führt die offenen Messungen
     if (!hasProof) expect(SUBAGENTS_ENABLED).toBe(false);
-    expect(verified).toMatch(/^## Baustein E: unbelegt/m);
+    if (!hasProof) expect(verified).toMatch(/^## Baustein E: unbelegt/m);
   });
 
   it("Konfiguration: Zeitlimit mit Standard eine Stunde, Unbekanntes und Zu-Kleines werden abgelehnt", () => {

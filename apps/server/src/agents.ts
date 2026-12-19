@@ -183,7 +183,7 @@ export function checkLimits(agents: readonly Agent[], context: LimitContext): st
 }
 
 /** Gespeicherte Werte über der Obergrenze (früher bis 8) werden beim Laden geklemmt statt die Datei zu verwerfen; nur das Schreiben validiert streng */
-const clampStored = (entry: unknown): unknown => {
+export const clampStored = (entry: unknown): unknown => {
   if (entry === null || typeof entry !== "object") return entry;
   const e = entry as { maxSubagents?: unknown };
   return typeof e.maxSubagents === "number" && Number.isInteger(e.maxSubagents) && e.maxSubagents > MAX_SUBAGENTS ? { ...e, maxSubagents: MAX_SUBAGENTS } : entry;
