@@ -445,9 +445,10 @@ describe("SubagentStreamMonitor", () => {
     expect(m.activeCount).toBe(1);
     m.feed(use("x", "Bash", "b"));
     expect(m.activeCount).toBe(2);
-    m.feed(notification("b"));
-    expect(m.activeCount).toBe(1);
+    // Meldung des Opfers a darf b (Spoofer) nicht mitfreigeben
     m.feed(notification("a"));
+    expect(m.activeCount).toBe(1);
+    m.feed(notification("b"));
     expect(m.activeCount).toBe(0);
   });
 
@@ -471,8 +472,12 @@ describe("SubagentStreamMonitor", () => {
     m.feed(bgStart("c", "ag-c"));
     m.feed(use("d", "Agent", null, bg));
     m.feed(bgStart("d", "c"));
-    m.feed(notification("d"));
+    expect(m.activeCount).toBe(2);
+    // Meldung des Opfers c darf d (Spoofer) nicht mitfreigeben
+    m.feed(notification("c"));
     expect(m.activeCount).toBe(1);
+    m.feed(notification("d"));
+    expect(m.activeCount).toBe(0);
   });
 
   it("ein sicherer Vordergrund-Aufruf (run_in_background: false) zählt nach seinem Ende nie wieder", () => {
