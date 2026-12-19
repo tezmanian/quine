@@ -296,7 +296,7 @@ describe("claim: Subagents (Entscheidung 0036, Baustein E)", () => {
   });
 
   it.each([[{ subagents: false }], [{}], [undefined]])("Plugin ohne Fähigkeit (%j): off (fail closed)", async (caps) => {
-    const o = await claimWith(caps, { subagents: "on", maxSubagents: 5 });
+    const o = await claimWith(caps, { subagents: "on", maxSubagents: 4 });
     expect(o.subagents).toBe("off");
   });
 });
