@@ -151,24 +151,37 @@ describe("describeAgent: Live-Log-Zeile mit Agent und Hash", () => {
   });
 });
 
-describe("subagentLimit (0036 E): fail closed", () => {
-  it("nur on zählt; Feld fehlt oder ungültig = aus; Grenze 1–8 geklemmt, Standard 3", () => {
+describe("subagentLimit (0036 E, 0049 E): fail closed", () => {
+  const on = (over: Record<string, unknown> = {}) => ({ role: "planner", subagents: "on" as const, ...over });
+
+  it("nur on zählt; Feld fehlt oder ungültig = aus; Grenze 1–4 geklemmt, Standard 3", () => {
     expect(subagentLimit(undefined)).toBeUndefined();
     expect(subagentLimit({})).toBeUndefined();
-    expect(subagentLimit({ maxSubagents: 5 })).toBeUndefined();
-    expect(subagentLimit({ subagents: "off", maxSubagents: 5 })).toBeUndefined();
-    expect(subagentLimit({ subagents: "yes" as never, maxSubagents: 5 })).toBeUndefined();
-    expect(subagentLimit({ subagents: "on" })).toBe(3);
-    expect(subagentLimit({ subagents: "on", maxSubagents: 5 })).toBe(5);
-    expect(subagentLimit({ subagents: "on", maxSubagents: 0 })).toBe(1);
-    expect(subagentLimit({ subagents: "on", maxSubagents: 99 })).toBe(8);
-    expect(subagentLimit({ subagents: "on", maxSubagents: Number.NaN })).toBe(3);
-    expect(subagentLimit({ subagents: "on", maxSubagents: "7" as never })).toBe(3);
+    expect(subagentLimit({ role: "planner", maxSubagents: 3 })).toBeUndefined();
+    expect(subagentLimit({ role: "planner", subagents: "off", maxSubagents: 3 })).toBeUndefined();
+    expect(subagentLimit(on({ subagents: "yes", maxSubagents: 3 }) as never)).toBeUndefined();
+    expect(subagentLimit(on())).toBe(3);
+    expect(subagentLimit(on({ maxSubagents: 2 }))).toBe(2);
+    expect(subagentLimit(on({ maxSubagents: 4 }))).toBe(4);
+    expect(subagentLimit(on({ maxSubagents: 5 }))).toBe(4);
+    expect(subagentLimit(on({ maxSubagents: 0 }))).toBe(1);
+    expect(subagentLimit(on({ maxSubagents: 99 }))).toBe(4);
+    expect(subagentLimit(on({ maxSubagents: Number.NaN }))).toBe(3);
+    expect(subagentLimit(on({ maxSubagents: "3" }) as never)).toBe(3);
   });
 
-  it("describeAgent ergänzt die Grenze nur bei on", () => {
-    const base = { agentId: "implementer", role: "implementer", hash: "0123456789abcdef" };
-    expect(describeAgent({ ...base, subagents: "on", maxSubagents: 4 })).toBe("Agent: implementer (Rolle implementer) · Konfiguration 0123456789abcdef · Subagents: bis zu 4");
+  it("Rolle: nur Planer, Plan-Kritiker und Reviewer; fehlt sie oder ist sie unbekannt, ist es aus (der Worker traut dem Server nicht allein)", () => {
+    for (const role of ["planner", "plan-critic", "reviewer"]) expect(subagentLimit(on({ role, maxSubagents: 2 }))).toBe(2);
+    for (const role of ["implementer", "ci-fixer", "conflict-resolver", "answerer", "learner", "x", "", 7, undefined]) {
+      expect(subagentLimit(on({ role, maxSubagents: 2 }) as never)).toBeUndefined();
+    }
+    expect(subagentLimit({ subagents: "on", maxSubagents: 2 })).toBeUndefined();
+  });
+
+  it("describeAgent ergänzt die Grenze nur bei on und erlaubter Rolle", () => {
+    const base = { agentId: "planner", role: "planner", hash: "0123456789abcdef" };
+    expect(describeAgent({ ...base, subagents: "on", maxSubagents: 4 })).toBe("Agent: planner (Rolle planner) · Konfiguration 0123456789abcdef · Subagents: bis zu 4");
     expect(describeAgent({ ...base, subagents: "off" })).not.toContain("Subagents");
+    expect(describeAgent({ ...base, role: "implementer", subagents: "on", maxSubagents: 4 })).not.toContain("Subagents");
   });
 });

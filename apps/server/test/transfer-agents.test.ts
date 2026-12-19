@@ -66,4 +66,31 @@ describe("Export und Import mit Agenten", () => {
     const imported = (await target.quine.storage.projects.list())[0];
     expect((await target.quine.agents.projectAgents(imported?.id ?? ""))?.map((a) => a.id)).toEqual(["planner", "implementer", "reviewer"]);
   });
+
+  it("Altwerte maxSubagents 5–8 werden auf 4 geklemmt, 3 bleibt; subagents on für nicht erlaubte Rolle wird off; Unsinn wird weiter übersprungen", async () => {
+    const { h, projectId } = await source();
+    const file = JSON.parse(gunzipSync(await exportAll(h, { projects: [{ id: projectId }], global: true })).toString("utf8"));
+    file.projects[0].agents = [
+      { id: "planner", role: "planner", subagents: "on", maxSubagents: 8 },
+      { id: "implementer", role: "implementer", subagents: "on", maxSubagents: 3 },
+      { id: "reviewer", role: "reviewer", subagents: "on", maxSubagents: 3 },
+      { id: "null-agent", role: "reviewer", focus: "x", maxSubagents: 0 },
+      { id: "evil", role: "reviewer", focus: "y", prompt: `ghp_${"a".repeat(30)}`, maxSubagents: 6 },
+    ];
+    file.global.agents = { planner: { subagents: "on", maxSubagents: 6 }, implementer: { subagents: "on", maxSubagents: 2 } };
+    const target = await setup();
+    const preview = await upload(target, pack(file));
+    const res = await runImport(target, preview.json.importId, { projects: { [projectId]: "uebernehmen" }, global: true });
+    expect(res.status).toBe(200);
+    const skipped = res.json.skipped.filter((s) => s.kind === "agent").map((s) => s.id).sort();
+    expect(skipped).toEqual(["evil", "null-agent"]);
+    const imported = (await target.quine.storage.projects.list())[0];
+    const list = (await target.quine.agents.projectAgents(imported?.id ?? "")) ?? [];
+    expect(list.find((a) => a.id === "planner")).toMatchObject({ subagents: "on", maxSubagents: 4 });
+    expect(list.find((a) => a.id === "implementer")).toMatchObject({ subagents: "off", maxSubagents: 3 });
+    expect(list.find((a) => a.id === "reviewer")).toMatchObject({ subagents: "on", maxSubagents: 3 });
+    const d = target.quine.agents.getDefaults();
+    expect(d.planner).toMatchObject({ subagents: "on", maxSubagents: 4 });
+    expect(d.implementer).toMatchObject({ subagents: "off", maxSubagents: 2 });
+  });
 });

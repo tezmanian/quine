@@ -18,7 +18,7 @@ import type { RunUsage } from "../run-usage.js";
 import type { ReviewAgent } from "../review-agent.js";
 import type { ReviewFeedbackIntake } from "../review-feedback.js";
 import type { RunHistory } from "../run-history.js";
-import { AGENT_ROLE_IDS, defaultEntrySchema, projectAgentSchema, type AgentDefault, type AgentRoleId, type ProjectAgent } from "../agents.js";
+import { AGENT_ROLE_IDS, clampStored, defaultEntrySchema, isSubagentRole, projectAgentSchema, type AgentDefault, type AgentRoleId, type ProjectAgent } from "../agents.js";
 import type { AgentStore } from "../agents.js";
 import type { McpStore } from "../mcp-servers.js";
 import type { ReposStore } from "../project-repos.js";
@@ -685,7 +685,10 @@ export class ImportService {
             // Gleiche Prüfung wie die API: ein ungültiger Eintrag (z. B. mit Token-Muster) wird nicht übernommen, die übrigen schon
             const valid: ProjectAgent[] = [];
             for (const entry of p.agents) {
-              const parsed = projectAgentSchema.safeParse(entry);
+              // Altwerte über der Obergrenze klemmen wie beim Laden; `subagents: on` gilt nur für erlaubte Rollen
+              const clamped = clampStored(entry) as { role?: unknown; subagents?: unknown } | null;
+              const fixed = clamped !== null && typeof clamped === "object" && clamped.subagents === "on" && !isSubagentRole(clamped.role) ? { ...clamped, subagents: "off" } : clamped;
+              const parsed = projectAgentSchema.safeParse(fixed);
               if (parsed.success) valid.push(parsed.data);
               else skip("agent", String((entry as { id?: unknown }).id ?? "?").slice(0, 40), "Ungültiger Agent in der Datei");
             }
@@ -761,7 +764,9 @@ export class ImportService {
         if (decisions.global && file.global?.agents !== undefined) {
           const defaults: Partial<Record<AgentRoleId, Partial<AgentDefault>>> = {};
           for (const [role, fields] of Object.entries(file.global.agents)) {
-            const parsed = defaultEntrySchema.partial().strict().safeParse(fields);
+            const clamped = clampStored(fields) as { subagents?: unknown } | null;
+            const fixed = clamped !== null && typeof clamped === "object" && clamped.subagents === "on" && !isSubagentRole(role) ? { ...clamped, subagents: "off" } : clamped;
+            const parsed = defaultEntrySchema.partial().strict().safeParse(fixed);
             if ((AGENT_ROLE_IDS as readonly string[]).includes(role) && parsed.success) defaults[role as AgentRoleId] = parsed.data;
             else skip("agent", role, "Ungültiger Standard in der Datei");
           }
