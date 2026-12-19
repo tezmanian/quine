@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { SUBAGENTS_ENABLED } from "../src/adapter.js";
 import { ConfigError, ConfigValidator, PermissionDeniedError, PluginHost, envSecretSource, isHostAllowed, isSpawnAllowed, parseManifest } from "@quine/core";
 import type { AgentAdapter, Logger } from "@quine/plugin-sdk";
 
@@ -27,6 +28,18 @@ describe("quine-plugin.json", () => {
     expect(pattern.test("claude-sonnet-4-5")).toBe(true);
     expect(pattern.test("a[1m]")).toBe(true);
     expect(pattern.test("has space")).toBe(false);
+  });
+
+  it("Freigabe der Subagents: Manifest und SUBAGENTS_ENABLED stimmen überein und sind nur mit Beleg in VERIFIED.md an (Baustein E)", () => {
+    const caps = (manifest as { capabilities?: { subagents?: boolean } }).capabilities;
+    expect(caps?.subagents).toBe(SUBAGENTS_ENABLED);
+    const verified = readFileSync(join(pluginDir, "VERIFIED.md"), "utf8");
+    const proof = /^## Baustein E: belegt\b[^\n]*\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(verified)?.[1];
+    const hasProof = proof !== undefined && /\bCLI(?:-Version)?:?\s*2\.\d+\.\d+/i.test(proof);
+    if (SUBAGENTS_ENABLED) expect(hasProof).toBe(true);
+    // Ohne Beleg bleibt alles aus; der Abschnitt „Baustein E: unbelegt“ führt die offenen Messungen
+    if (!hasProof) expect(SUBAGENTS_ENABLED).toBe(false);
+    expect(verified).toMatch(/^## Baustein E: unbelegt/m);
   });
 
   it("Konfiguration: Zeitlimit mit Standard eine Stunde, Unbekanntes und Zu-Kleines werden abgelehnt", () => {

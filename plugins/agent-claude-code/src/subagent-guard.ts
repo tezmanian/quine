@@ -19,7 +19,8 @@ import type { Workspace } from "@quine/plugin-sdk";
 export const SUBAGENT_TOOLS: readonly string[] = ["Agent", "Task"];
 export const SUBAGENT_MATCHER = SUBAGENT_TOOLS.join("|");
 export const SUBAGENT_MIN = 1;
-export const SUBAGENT_MAX = 8;
+/** Obergrenze der Entscheidung 0049 (Abschnitt 4, Offener Punkt 2); Server und Worker klemmen auf denselben Wert */
+export const SUBAGENT_MAX = 4;
 
 /**
  * Hook-Skript (Node, ohne Abhängigkeiten); Aufruf: `node guard.js <Verzeichnis> <max>`, Ereignis auf stdin.
@@ -137,7 +138,7 @@ export interface SubagentGuard {
   settings: { hooks: Record<string, unknown> };
 }
 
-/** `max`: ganze Zahl 1–8 */
+/** `max`: ganze Zahl 1–4 */
 export function isValidSubagentMax(max: unknown): max is number {
   return typeof max === "number" && Number.isInteger(max) && max >= SUBAGENT_MIN && max <= SUBAGENT_MAX;
 }
@@ -256,8 +257,8 @@ export class SubagentStreamMonitor {
   private readonly background = new Set<string>();
   /** Aufrufe über der Grenze oder verschachtelt: der Hook muss sie ablehnen (`tool_result` mit `is_error`); sonst Verstoß */
   private readonly suspects = new Set<string>();
-  /** Mit dem `tool_result` freigegebene Aufrufe ohne sichere Art: arbeitet der Subagent danach weiter, zählt er wieder */
-  private readonly endedUnclear = new Set<string>();
+  /** Mit dem `tool_result` freigegebene Aufrufe ohne sichere Art, samt gemerkten Kennungen (`agent_id`): arbeitet der Subagent danach weiter, zählt er wieder und die spätere Abschlussmeldung findet ihn */
+  private readonly endedUnclear = new Map<string, Set<string>>();
   private anonymous = 0;
   constructor(private readonly max: number) {}
 
@@ -286,9 +287,11 @@ export class SubagentStreamMonitor {
     // Ein Subagent, dessen Start hätte abgelehnt werden müssen, arbeitet tatsächlich: Umgehung des Hooks
     if (parent !== undefined && this.suspects.has(parent)) return "Subagent über der Obergrenze oder verschachtelt läuft trotz Ablehnung (Hook umgangen)";
     // Ein ohne sichere Art freigegebener Aufruf arbeitet weiter: er lief doch im Hintergrund und zählt wieder
-    if (parent !== undefined && this.endedUnclear.delete(parent)) {
+    const remembered = parent === undefined ? undefined : this.endedUnclear.get(parent);
+    if (parent !== undefined && remembered !== undefined) {
+      this.endedUnclear.delete(parent);
       if (this.active.size >= this.max) return "Subagent läuft nach seinem tool_result weiter und überschreitet die Obergrenze";
-      this.active.set(parent, new Set([parent]));
+      this.active.set(parent, new Set([parent, ...remembered]));
       this.background.add(parent);
     }
     for (const block of content as Array<Record<string, unknown>>) {
@@ -317,14 +320,20 @@ export class SubagentStreamMonitor {
     return undefined;
   }
 
-  /** `tool_result` eines gezählten Aufrufs: Fehler und Vordergrund enden ihn, ein erkannter Hintergrundstart bleibt bis zur Abschlussmeldung aktiv */
+  /**
+   * `tool_result` eines gezählten Aufrufs: Fehler und sicherer Vordergrund enden ihn, ein erkannter Hintergrundstart bleibt bis zur Abschlussmeldung aktiv.
+   * Ein Aufruf ohne sichere Art (kein `run_in_background`, kein Muster) endet ebenfalls mit dem `tool_result`, wird aber mit seinen Kennungen gemerkt (`endedUnclear`).
+   */
   private result(id: string, block: Record<string, unknown>): void {
     const text = resultText(block.content);
     const isBackground = this.background.has(id) || BACKGROUND_RESULT_PATTERNS.some((p) => p.test(text));
     if (block.is_error === true || !isBackground) {
       const unclear = block.is_error !== true && !this.foreground.has(id);
+      const ids = new Set(this.active.get(id) ?? []);
+      const late = AGENT_ID_PATTERN.exec(text)?.[1];
+      if (late !== undefined) ids.add(late);
       this.release(id);
-      if (unclear) this.endedUnclear.add(id);
+      if (unclear) this.endedUnclear.set(id, ids);
       return;
     }
     if (isBackground) this.background.add(id);

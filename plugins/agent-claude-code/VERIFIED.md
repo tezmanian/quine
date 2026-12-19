@@ -101,3 +101,13 @@ Aufbau: temporäres Repo mit `.claude/agents/pr-agent.md`, `CLAUDE_CONFIG_DIR` a
 ## Subagent-Definitionen über `--agents` (Entscheidung 0049, Baustein D): nicht mit echter CLI belegt
 
 Belegt nur durch Tests mit Frontmatter-Fixtures und temporärem Git-Repo (`test/subagents.test.ts`): Definitionen kommen nur aus `refs/quine/default-branch` (und, falls vorhanden, `agents/` der Sammlung), das Frontmatter wird nach einer Allowlist gesäubert, `--agents` enthält nie `tools`. **Nicht belegt** (braucht Token): dass die CLI 2.1.330 `--agents` so annimmt, dass sie die Definitionen in `init.agents` zeigt und dass sie ohne `tools` höchstens die Rechte des Hauptlaufs erben. Die Funktion bleibt aus (`capabilities.subagents = false`).
+
+## Baustein E: unbelegt (Freigabe der Subagents, Entscheidung 0049), Stand 2026-12-19
+
+Die Freigabe (`capabilities.subagents` in `quine-plugin.json` und `SUBAGENTS_ENABLED` in `src/adapter.ts`) bleibt **aus**, bis ein manueller Lauf mit Token (Betreiber) hier als Abschnitt „Baustein E: belegt“ mit der CLI-Version (z. B. `CLI: 2.1.330`) und den Ergebnissen unten steht; `test/plugin.test.ts` wacht darüber. Ohne Token in der Sandbox ist nichts davon heute messbar.
+
+- **Geprüft (vitest, ohne CLI):** `--settings` trägt bei aktiven Subagents feste Werte (`disableAllHooks: false`, `env` mit `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`, `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1`, `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`), die weder Skill-Einstellungen noch eine feindliche `.claude/settings.json` des Arbeitsbaums im Plugin ersetzen (`test/subagent-settings.test.ts`). Obergrenze 4 an allen Stellen des Plugins.
+- **Nicht belegt, zu messen:**
+  - **Rangfolge:** Behandelt CLI 2.1.330 `--settings` gegenüber `.claude/settings.json` des Arbeitsbaums (`--setting-sources project`) vorrangig, für `env` und `disableAllHooks`? Messung: Projektdatei mit `disableAllHooks: true` und anderen `env`-Grenzen, Lauf mit einem `Agent`-Aufruf. Widerspricht sie: Rückfall „Projekt-Einstellungen ausblenden“ (wie `.claude/agents`), siehe `inbox/2026-12-18-subagents-e-offen.md`.
+  - alle Punkte aus „Baustein B“ oben: Hook lehnt `Agent`-Aufruf ab, `SubagentStart`/`SubagentStop`, Form von Hintergrundstart und Abschlussmeldung, Wirkung der drei Variablen, Zeitlimit beendet Hintergrund-Subagents, `node` und `sha256sum` im Image
+  - `modelUsage`/`total_cost_usd` mit Subagents und `parent_tool_use_id` im Strom (Baustein C); Werkzeugname `Agent` oder `Task`

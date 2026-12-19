@@ -6,10 +6,12 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   GUARD_SCRIPT,
   GUARD_SCRIPT_SHA256,
+  SUBAGENT_MAX,
   SubagentStreamMonitor,
   checkGuardIntegrity,
   guardHookSettings,
   isValidGuardState,
+  isValidSubagentMax,
   prepareSubagentGuard,
   readGuardViolations,
   type SubagentGuard,
@@ -273,6 +275,14 @@ describe("checkGuardIntegrity", () => {
   });
 });
 
+describe("Obergrenze", () => {
+  it("höchstens 4: 1 bis 4 gültig, 0, 5, 8 und Nicht-Ganzzahlen ungültig", () => {
+    expect(SUBAGENT_MAX).toBe(4);
+    for (const ok of [1, 2, 3, 4]) expect(isValidSubagentMax(ok)).toBe(true);
+    for (const bad of [0, 5, 8, 1.5, Number.NaN, "3", undefined]) expect(isValidSubagentMax(bad)).toBe(false);
+  });
+});
+
 describe("SubagentStreamMonitor", () => {
   const use = (id: string, name = "Agent", parent: string | null = null, input: Record<string, unknown> = { run_in_background: false }) =>
     JSON.stringify({ type: "assistant", parent_tool_use_id: parent, message: { content: [{ type: "tool_use", id, name, input }] } });
@@ -396,6 +406,34 @@ describe("SubagentStreamMonitor", () => {
     m2.feed(result("b", "irgendein Text"));
     m2.feed(use("x", "Bash", "a"));
     expect(m2.feed(use("y", "Bash", "b"))).toMatch(/überschreitet die Obergrenze/);
+  });
+
+  it("unklarer Aufruf mit agent_id im Ergebnis: nach Weiterarbeit gibt die Abschlussmeldung nur mit agent-id den Platz frei", () => {
+    const m = new SubagentStreamMonitor(1);
+    m.feed(use("a", "Agent", null, {}));
+    m.feed(result("a", "launched. agentId: ag-7"));
+    expect(m.activeCount).toBe(0);
+    expect(m.feed(use("x", "Bash", "a"))).toBeUndefined();
+    expect(m.activeCount).toBe(1);
+    const onlyAgentId = JSON.stringify({ type: "user", message: { content: [{ type: "text", text: "<task-notification><agent-id>ag-7</agent-id></task-notification>" }] } });
+    expect(m.feed(onlyAgentId)).toBeUndefined();
+    expect(m.activeCount).toBe(0);
+    // Platz ist frei: ein neuer Aufruf ist kein Verstoß
+    m.feed(use("b", "Agent", null, bg));
+    expect(m.feed(bgStart("b", "ag-8"))).toBeUndefined();
+    expect(m.activeCount).toBe(1);
+  });
+
+  it("unklarer Aufruf ohne agent_id: eine Meldung mit fremder agent-id gibt den Platz nicht frei", () => {
+    const m = new SubagentStreamMonitor(1);
+    m.feed(use("a", "Agent", null, {}));
+    m.feed(result("a", "irgendein Text"));
+    m.feed(use("x", "Bash", "a"));
+    expect(m.activeCount).toBe(1);
+    m.feed(JSON.stringify({ type: "user", message: { content: [{ type: "text", text: "<task-notification><agent-id>fremd</agent-id></task-notification>" }] } }));
+    expect(m.activeCount).toBe(1);
+    m.feed(notification("a"));
+    expect(m.activeCount).toBe(0);
   });
 
   it("ein sicherer Vordergrund-Aufruf (run_in_background: false) zählt nach seinem Ende nie wieder", () => {

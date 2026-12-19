@@ -204,9 +204,9 @@ describe("Subagents: Umgebung und --settings (Entscheidung 0049, Baustein B)", (
     expect(buildEnv("t", "/c", { max: 1, bgWaitMs: -5 }).CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS).toBe("0");
   });
 
-  it("max: ganze Zahl 1–8", () => {
-    for (const ok of [1, 4, 8]) expect(buildEnv("t", "/c", { max: ok, bgWaitMs: 1000 }).CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS).toBe(String(ok));
-    for (const bad of [0, 9, 1.5, Number.NaN, -1]) expect(() => buildEnv("t", "/c", { max: bad, bgWaitMs: 1000 })).toThrow(ArgumentError);
+  it("max: ganze Zahl 1–4", () => {
+    for (const ok of [1, 2, 4]) expect(buildEnv("t", "/c", { max: ok, bgWaitMs: 1000 }).CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS).toBe(String(ok));
+    for (const bad of [0, 5, 8, 9, 1.5, Number.NaN, -1]) expect(() => buildEnv("t", "/c", { max: bad, bgWaitMs: 1000 })).toThrow(ArgumentError);
   });
 
   it("--settings kommt genau einmal vor und enthält Hook und Skill-Einstellungen", () => {

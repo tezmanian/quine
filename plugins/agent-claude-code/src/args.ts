@@ -83,7 +83,7 @@ export function allowedTools(servers: AgentTask["mcpServers"], skills: readonly 
  * Mit `skills` kommen `--disable-slash-commands` oder `--plugin-dir`/`--settings` vor `--allowedTools` dazu. Der Prompt kommt über stdin. `mcpConfig` ist der Pfad einer Datei im Container oder (ohne Server) ein JSON-Text.
  * Nie dabei: `--bare` (liest nur `ANTHROPIC_API_KEY`, kein Abo-Token) und `--dangerously-skip-permissions`.
  */
-export function buildClaudeArgs(task: Pick<AgentTask, "runId" | "mcpServers" | "model" | "effort">, mcpConfig: string, skills?: SkillArgs, readOnly?: Readonly<Record<string, readonly string[]>>, fifth?: Record<string, unknown> | string, sixth?: string): string[] {
+export function buildClaudeArgs(task: Pick<AgentTask, "runId" | "mcpServers" | "model" | "effort">, mcpConfig: string, skills?: SkillArgs, readOnly?: Readonly<Record<string, readonly string[]>>, fifth?: Record<string, unknown> | string, sixth?: string, subagents?: SubagentLimits): string[] {
   // Fünftes Argument: Hook-Einstellung (Baustein B, Objekt) oder `--agents`-JSON (Baustein D, Text); beide Formen bleiben gültig, `sixth` ergänzt den Text.
   const extraSettings = typeof fifth === "string" ? undefined : fifth;
   const agentsJson = typeof fifth === "string" ? fifth : sixth;
@@ -103,7 +103,7 @@ export function buildClaudeArgs(task: Pick<AgentTask, "runId" | "mcpServers" | "
     "project",
     "--permission-prompts",
     "none",
-    ...skillArgs(skills, mergeSettings(skills?.settings, extraSettings)),
+    ...skillArgs(skills, mergeSettings(skills?.settings, extraSettings, subagents)),
     "--allowedTools",
     allowedTools(task.mcpServers, skills?.names, readOnly).join(","),
   ];
@@ -123,11 +123,20 @@ export function buildClaudeArgs(task: Pick<AgentTask, "runId" | "mcpServers" | "
 /**
  * Es gibt nur ein `--settings`: die Skill-Einstellungen (JSON-Text) und die Hook-Einstellung der Subagent-Gegenprüfung (Entscheidung 0049, Baustein B)
  * werden zu einem JSON zusammengeführt. Ohne Zusatz bleibt der Skill-Text unverändert.
+ * Bei aktiven Subagents (`limits`) kommen feste Werte dazu, die weder Skill-Einstellungen noch der Aufrufer ersetzen können: `disableAllHooks: false` und `env`
+ * mit Grenze, Tiefe und Wartezeit (dieselben Werte wie die Prozess-Umgebung, `subagentEnvVars`). Grund: `--setting-sources project` lädt `.claude/settings.json`
+ * des Arbeitsbaums (PR-Branch); deren `env` und `disableAllHooks` dürfen Obergrenze, Tiefe und Hooks nicht aushebeln. Die Rangfolge in der echten CLI ist unbelegt (VERIFIED.md).
  */
-function mergeSettings(skillSettings: string | undefined, extra: Record<string, unknown> | undefined): string | undefined {
-  if (extra === undefined) return skillSettings;
+function mergeSettings(skillSettings: string | undefined, extra: Record<string, unknown> | undefined, limits?: SubagentLimits): string | undefined {
+  if (extra === undefined && limits === undefined) return skillSettings;
   const base = skillSettings === undefined ? {} : (JSON.parse(skillSettings) as Record<string, unknown>);
-  return JSON.stringify({ ...base, ...extra });
+  const merged: Record<string, unknown> = { ...base, ...extra };
+  if (limits !== undefined) {
+    const baseEnv = merged.env !== null && typeof merged.env === "object" && !Array.isArray(merged.env) ? (merged.env as Record<string, unknown>) : {};
+    merged.disableAllHooks = false;
+    merged.env = { ...baseEnv, ...subagentEnvVars(limits) };
+  }
+  return JSON.stringify(merged);
 }
 
 /**
@@ -147,11 +156,11 @@ export const BG_WAIT_MAX_MS = 600_000;
 
 /**
  * Umgebung des Prozesses: Anmeldung, frisches Konfigurationsverzeichnis und zwei Schalter gegen unnötigen Netzverkehr.
- * Mit `subagents` (Entscheidung 0049, Baustein B) kommen dazu: `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` (`max`, ganze Zahl 1–8), `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1`
+ * Mit `subagents` (Entscheidung 0049, Baustein B) kommen dazu: `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` (`max`, ganze Zahl 1–4), `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1`
  * und `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` = kleiner von 10 Minuten und der verbleibenden Zeitgrenze (`bgWaitMs`): `claude -p` wartet auf Hintergrund-Subagents,
  * diese Wartezeit darf die Zeitgrenze des Laufs nie überschreiten (die Grenze selbst erzwingt `ws.spawn` für den ganzen Prozess).
  */
-export function buildEnv(token: string, configDir: string, subagents?: { max: number; bgWaitMs: number }): Record<string, string> {
+export function buildEnv(token: string, configDir: string, subagents?: SubagentLimits): Record<string, string> {
   const env: Record<string, string> = {
     CLAUDE_CODE_OAUTH_TOKEN: token,
     CLAUDE_CONFIG_DIR: configDir,
@@ -160,10 +169,22 @@ export function buildEnv(token: string, configDir: string, subagents?: { max: nu
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
   };
   if (subagents === undefined) return env;
-  if (!isValidSubagentMax(subagents.max)) throw new ArgumentError(`Subagent-Grenze muss eine ganze Zahl von ${SUBAGENT_MIN} bis ${SUBAGENT_MAX} sein`);
-  if (!Number.isFinite(subagents.bgWaitMs)) throw new ArgumentError("Hintergrund-Wartezeit ungültig");
-  env.CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS = String(subagents.max);
-  env.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH = "1";
-  env.CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS = String(Math.max(0, Math.min(BG_WAIT_MAX_MS, Math.floor(subagents.bgWaitMs))));
-  return env;
+  return { ...env, ...subagentEnvVars(subagents) };
+}
+
+/** Grenze und Wartezeit der Subagents eines Laufs */
+export interface SubagentLimits {
+  max: number;
+  bgWaitMs: number;
+}
+
+/** Eine Quelle für Prozess-Umgebung (`buildEnv`) und `env` in `--settings` (`mergeSettings`), damit beide nie auseinanderlaufen */
+export function subagentEnvVars(limits: SubagentLimits): Record<string, string> {
+  if (!isValidSubagentMax(limits.max)) throw new ArgumentError(`Subagent-Grenze muss eine ganze Zahl von ${SUBAGENT_MIN} bis ${SUBAGENT_MAX} sein`);
+  if (!Number.isFinite(limits.bgWaitMs)) throw new ArgumentError("Hintergrund-Wartezeit ungültig");
+  return {
+    CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: String(limits.max),
+    CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: "1",
+    CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: String(Math.max(0, Math.min(BG_WAIT_MAX_MS, Math.floor(limits.bgWaitMs)))),
+  };
 }

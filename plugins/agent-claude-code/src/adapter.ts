@@ -3,7 +3,7 @@ import { hideWorktreeAgents, restoreWorktreeAgents, type HiddenAgents, type Rest
 import { ArgumentError, READ_TOOLS_MARKER, buildClaudeArgs, buildEnv, isUuid, mcpConfigJson } from "./args.js";
 import { probeMcpTools, type McpProbeResult } from "./mcp-probe.js";
 import { prepareSkills } from "./skills.js";
-import { SubagentStreamMonitor, checkGuardIntegrity, isValidSubagentMax, prepareSubagentGuard, readGuardViolations, type SubagentGuard } from "./subagent-guard.js";
+import { SubagentStreamMonitor, checkGuardIntegrity, SUBAGENT_MAX, isValidSubagentMax, prepareSubagentGuard, readGuardViolations, type SubagentGuard } from "./subagent-guard.js";
 import { prepareSubagents } from "./subagents.js";
 import { StreamTranslator } from "./translate.js";
 
@@ -149,7 +149,7 @@ export class ClaudeCodeAdapter implements AgentAdapter {
           yield { type: "message", text: "Subagents: vom Plugin nicht unterstützt, das Werkzeug bleibt gesperrt" };
         } else {
           const max = requested.max;
-          if (!isValidSubagentMax(max)) return void (yield failed("Subagents: Grenze muss eine ganze Zahl von 1 bis 8 sein"));
+          if (!isValidSubagentMax(max)) return void (yield failed("Subagents: Grenze muss eine ganze Zahl von 1 bis 4 sein"));
           yield { type: "message", text: `Subagents: bis zu ${max}` };
           try {
             guard = await prepareSubagentGuard(ws, configDir, max);
@@ -161,17 +161,17 @@ export class ClaudeCodeAdapter implements AgentAdapter {
           subagentEnv = { max, bgWaitMs: this.timeoutMs - (Date.now() - startedAt) };
         }
       }
-      // Baustein D: Definitionen nur bei gültigem `subagents.max` (1–8), nur aus Standard-Branch und Sammlung, gesäubert; Fehler ⇒ keine (fail closed).
+      // Baustein D: Definitionen nur bei gültigem `subagents.max` (1–4), nur aus Standard-Branch und Sammlung, gesäubert; Fehler ⇒ keine (fail closed).
       let agentsJson: string | undefined;
       const subMax = (task as AgentTask & { subagents?: { max?: unknown } }).subagents?.max;
-      if (typeof subMax === "number" && Number.isInteger(subMax) && subMax >= 1 && subMax <= 8) {
+      if (typeof subMax === "number" && Number.isInteger(subMax) && subMax >= 1 && subMax <= SUBAGENT_MAX) {
         const subs = await prepareSubagents(ws);
         for (const note of subs.notes) yield { type: "message", text: `Subagents: ${redact(note)}` };
         if (subs.json !== undefined) yield { type: "message", text: `Subagents: Definitionen aus Standard-Branch/Sammlung: ${redact(subs.names.join(", "))}` };
         agentsJson = subs.json;
         if (entry.cancelled) return void (yield failed("Lauf abgebrochen"));
       }
-      const args = buildClaudeArgs(task, mcpConfig, skills.args, readOnly, guard?.settings, agentsJson);
+      const args = buildClaudeArgs(task, mcpConfig, skills.args, readOnly, guard?.settings, agentsJson, subagentEnv);
       this.log.info("Claude-Code-Lauf startet", { runId: task.runId, phase: task.phase, mcpServers: servers, model: task.model, effort: task.effort, skills: task.skills?.mode, skillNames: skills.args?.names?.length });
       proc = ws.spawn(["claude", ...args], { env: buildEnv(token, configDir, subagentEnv), stdin: task.prompt, timeoutMs: this.timeoutMs });
       entry.proc = proc;
