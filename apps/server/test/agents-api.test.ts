@@ -130,7 +130,7 @@ describe("Verlauf je Agent", () => {
     const p = await h.project();
     await h.api("PUT", `/api/projects/${p.id}/agents`, { agents: base });
     const long = "x".repeat(500);
-    await h.api("PUT", `/api/projects/${p.id}/agents`, { agents: [base[0], { ...base[1], prompt: long, invokeSkills: true, maxSubagents: 5 }, base[2]] });
+    await h.api("PUT", `/api/projects/${p.id}/agents`, { agents: [base[0], { ...base[1], prompt: long, invokeSkills: true, maxSubagents: 4 }, base[2]] });
     const r = await h.api<Hist>("GET", `/api/projects/${p.id}/agents/implementer/history`);
     expect(r.status).toBe(200);
     expect(r.json.entries.map((e) => e.field).sort()).toEqual(["invokeSkills", "maxSubagents", "prompt"]);
@@ -138,9 +138,9 @@ describe("Verlauf je Agent", () => {
     expect(prompt).toMatchObject({ action: "set", old: "", length: 500 });
     expect(prompt?.new).toBe(`${"x".repeat(200)}…`);
     expect(r.json.entries.find((e) => e.field === "invokeSkills")).toMatchObject({ old: "", new: "true" });
-    expect(r.json.entries.find((e) => e.field === "maxSubagents")).toMatchObject({ old: "", new: "5" });
+    expect(r.json.entries.find((e) => e.field === "maxSubagents")).toMatchObject({ old: "", new: "4" });
     // unverändert: kein weiterer Eintrag
-    await h.api("PUT", `/api/projects/${p.id}/agents`, { agents: [base[0], { ...base[1], prompt: long, invokeSkills: true, maxSubagents: 5 }, base[2]] });
+    await h.api("PUT", `/api/projects/${p.id}/agents`, { agents: [base[0], { ...base[1], prompt: long, invokeSkills: true, maxSubagents: 4 }, base[2]] });
     expect((await h.api<Hist>("GET", `/api/projects/${p.id}/agents/implementer/history`)).json.entries).toHaveLength(3);
   });
 
@@ -433,5 +433,49 @@ describe("Agent Gemini (agents.gemini.enabled, Entscheidung 0046 B)", () => {
     expect(names).toEqual(expect.arrayContaining(["GEMINI_API_KEY", "GEMINI_OAUTH_CREDS_JSON"]));
     expect((await h.api("PUT", "/api/agent-secrets/GEMINI_API_KEY", { value })).status).toBe(200);
     expect(JSON.stringify((await h.api("GET", "/api/agent-secrets")).json)).not.toContain(value);
+  });
+});
+
+describe("Subagents: Rollen und Obergrenze (Entscheidung 0049, Baustein E)", () => {
+  const roles = (extra: Record<string, unknown>, role: string) => [
+    { id: "planner", role: "planner", ...(role === "planner" ? extra : {}) },
+    { id: "implementer", role: "implementer", ...(role === "implementer" ? extra : {}) },
+    { id: "reviewer", role: "reviewer", ...(role === "reviewer" ? extra : {}) },
+  ];
+
+  it("Planer und Reviewer dürfen subagents on (Plugin mit Fähigkeit), die Umsetzung nicht", async () => {
+    const h = await setup();
+    const p = await h.project();
+    h.quine.plugins.capabilitiesOf = () => ({ subagents: true });
+    for (const role of ["planner", "reviewer"]) {
+      const ok = await h.api<View>("PUT", `/api/projects/${p.id}/agents`, { agents: roles({ subagents: "on", maxSubagents: 4 }, role) });
+      expect(ok.status).toBe(200);
+    }
+    const bad = await h.api<Err>("PUT", `/api/projects/${p.id}/agents`, { agents: roles({ subagents: "on" }, "implementer") });
+    expect(bad.status).toBe(400);
+    expect(bad.json.error.message).toMatch(/Subagents sind für diese Rolle nicht erlaubt/);
+    const dup = await h.api<Err>("POST", `/api/projects/${p.id}/agents`, { agent: { id: "fix", role: "ci-fixer", subagents: "on" } });
+    expect(dup.status).toBe(400);
+  });
+
+  it("Standards: subagents on nur für Planer, Plan-Kritiker, Reviewer", async () => {
+    const h = await setup();
+    h.quine.plugins.capabilitiesOf = () => ({ subagents: true });
+    expect((await h.api("PUT", "/api/agent-defaults", { defaults: { planner: { subagents: "on" }, "plan-critic": { subagents: "on" }, reviewer: { subagents: "on" } } })).status).toBe(200);
+    for (const role of ["implementer", "ci-fixer", "conflict-resolver", "answerer", "learner"]) {
+      const r = await h.api<Err>("PUT", "/api/agent-defaults", { defaults: { [role]: { subagents: "on" } } });
+      expect(r.status).toBe(400);
+    }
+  });
+
+  it("Standard ist aus, maxSubagents höchstens 4", async () => {
+    const h = await setup();
+    const p = await h.project();
+    const d = await h.api<{ defaults: Defaults }>("GET", "/api/agent-defaults");
+    for (const role of Object.keys(d.json.defaults)) expect((d.json.defaults as Record<string, { subagents: string }>)[role]!.subagents).toBe("off");
+    h.quine.plugins.capabilitiesOf = () => ({ subagents: true });
+    expect((await h.api("PUT", `/api/projects/${p.id}/agents`, { agents: roles({ subagents: "on", maxSubagents: 5 }, "planner") })).status).toBe(400);
+    expect((await h.api("PUT", "/api/agent-defaults", { defaults: { planner: { maxSubagents: 5 } } })).status).toBe(400);
+    expect((await h.api("PUT", "/api/agent-defaults", { defaults: { planner: { maxSubagents: 4 } } })).status).toBe(200);
   });
 });

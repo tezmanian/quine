@@ -69,7 +69,7 @@ import { ArtifactStore } from "./artifact-store.js";
 import { EvidenceStore } from "./evidence-store.js";
 import { PreviewReports } from "./preview-comment.js";
 import { RunHistory } from "./run-history.js";
-import { AgentStore, defaultAgent } from "./agents.js";
+import { AgentStore, clampMaxSubagents, defaultAgent, isSubagentRole } from "./agents.js";
 import { AgentSecrets } from "./agent-secrets.js";
 import { SecretsVault } from "./secrets-vault.js";
 import { McpStore } from "./mcp-servers.js";
@@ -754,8 +754,9 @@ export async function startQuine(options: QuineOptions = {}): Promise<Quine> {
       ...collectionOf(agent.skills !== "all" ? agent.skills : legacySkills || "all"),
       invokeSkills: agent.invokeSkills,
       // Subagents nur, wenn das Plugin sie ausdrücklich kann (fail closed: unbekanntes Plugin oder fehlende Angabe = off)
-      subagents: agent.subagents === "on" && pluginAdmin.capabilitiesOf(agent.plugin)?.subagents === true ? "on" : "off",
-      maxSubagents: agent.maxSubagents,
+      // und nur für Planer, Plan-Kritiker und Reviewer (Entscheidung 0049, Baustein E; die Umsetzung nie), Obergrenze 4
+      subagents: agent.subagents === "on" && isSubagentRole(agent.role) && pluginAdmin.capabilitiesOf(agent.plugin)?.subagents === true ? "on" : "off",
+      maxSubagents: clampMaxSubagents(agent.maxSubagents),
       hash: agent.hash,
       mcpServers: agent.mcpServers,
     };

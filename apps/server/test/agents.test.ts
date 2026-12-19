@@ -128,3 +128,16 @@ describe("Speicher", () => {
     await expect(store().projectAgents("../x")).rejects.toThrow();
   });
 });
+
+describe("Subagents: Rollen und Obergrenze (Entscheidung 0049, Baustein E)", () => {
+  it("SUBAGENT_ROLES sind Planer, Plan-Kritiker, Reviewer; Obergrenze 4; Klemmen", async () => {
+    const { MAX_SUBAGENTS, SUBAGENT_ROLES, clampMaxSubagents, isSubagentRole, defaultEntrySchema, BUILTIN_DEFAULTS } = await import("../src/agents.js");
+    expect([...SUBAGENT_ROLES]).toEqual(["plan-critic", "planner", "reviewer"]);
+    for (const r of ["implementer", "ci-fixer", "conflict-resolver", "answerer", "learner", "x", undefined]) expect(isSubagentRole(r)).toBe(false);
+    expect(MAX_SUBAGENTS).toBe(4);
+    expect([0, 1, 4, 5, 8, 99, Number.NaN, "2"].map(clampMaxSubagents)).toEqual([1, 1, 4, 4, 4, 4, 3, 3]);
+    expect(defaultEntrySchema.shape.maxSubagents.safeParse(4).success).toBe(true);
+    expect(defaultEntrySchema.shape.maxSubagents.safeParse(5).success).toBe(false);
+    for (const role of Object.keys(BUILTIN_DEFAULTS)) expect((BUILTIN_DEFAULTS as Record<string, { subagents: string }>)[role]!.subagents).toBe("off");
+  });
+});

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { Context, Hono } from "hono";
 import { z } from "zod";
 import type { Actor } from "./auth.js";
-import { AGENT_ROLE_IDS, FIELD_NAMES, agentSchema, hasTokenPattern, checkLimits, defaultEntrySchema, projectAgentSchema, resolveAgent, unsupportedFields, type AgentDefault, type AgentField, type AgentRoleId, type ProjectAgent, type ResolvedAgent } from "./agents.js";
+import { AGENT_ROLE_IDS, FIELD_NAMES, isSubagentRole, agentSchema, hasTokenPattern, checkLimits, defaultEntrySchema, projectAgentSchema, resolveAgent, unsupportedFields, type AgentDefault, type AgentField, type AgentRoleId, type ProjectAgent, type ResolvedAgent } from "./agents.js";
 import { ApiError, notFound } from "./errors.js";
 import type { Quine } from "./quine.js";
 import { reconcile, reconcileItems } from "./project-skills.js";
@@ -236,6 +236,7 @@ export function mountAgents(api: Hono, quine: Quine, actorOf: (c: Context) => Ac
     for (const [role, fields] of Object.entries(body.defaults) as [AgentRoleId, Partial<AgentDefault>][]) {
       const plugin = fields.plugin ?? agents.getDefaults()[role].plugin;
       if (fields.plugin === GEMINI_PLUGIN && agents.getDefaults()[role].plugin !== GEMINI_PLUGIN && !geminiEnabled()) throw new ApiError(400, "invalid_agents", GEMINI_OFF);
+      if (fields.subagents === "on" && !isSubagentRole(role)) throw new ApiError(400, "invalid_agents", `Rolle ${role}: Subagents sind für diese Rolle nicht erlaubt (nur Planer, Plan-Kritiker, Reviewer)`);
       const bad = unsupportedFields(fields, plugins.capabilitiesOf(plugin));
       const copy: Record<string, unknown> = { ...fields };
       for (const b of bad) {

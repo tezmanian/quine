@@ -21,6 +21,18 @@ export const FALLBACK_ROLES: readonly AgentRoleId[] = ["implementer", "ci-fixer"
 /** Pflichtrollen (Reviewer nur, solange `review.agent` ≠ `off`) */
 export const REQUIRED_ROLES: readonly AgentRoleId[] = ["planner", "implementer"];
 
+/** Rollen, die Subagents nutzen dürfen (Entscheidung 0049, Baustein E): Planer, Plan-Kritiker, Reviewer; nie die Umsetzung und die übrigen Rollen */
+export const SUBAGENT_ROLES: readonly AgentRoleId[] = [
+  "plan-critic",
+  "planner",
+  "reviewer",
+];
+/** Obergrenze gleichzeitiger Subagents je Lauf (Entscheidung 0049, Abschnitt 4, Offener Punkt 2); gleich im Plugin und im Worker */
+export const MAX_SUBAGENTS = 4;
+export const isSubagentRole = (role: unknown): boolean => SUBAGENT_ROLES.includes(role as AgentRoleId);
+/** Klemmt `maxSubagents` auf 1 bis `MAX_SUBAGENTS` (alte gespeicherte Werte 5–8, Unsinn ⇒ Standard 3) */
+export const clampMaxSubagents = (n: unknown): number => (typeof n === "number" && Number.isFinite(n) ? Math.min(MAX_SUBAGENTS, Math.max(1, Math.trunc(n))) : 3);
+
 export const MAX_ACTIVE_PER_ROLE = 5;
 export const MAX_FOCUS_LENGTH = 200;
 export const MAX_NAME_LENGTH = 80;
@@ -57,7 +69,7 @@ const fields = {
   skills: z.string().max(1000).refine((v) => validateSkillList(v) === null, "skills: all, none oder eine Liste gültiger Skill-Namen"),
   invokeSkills: z.boolean(),
   subagents: z.enum(["off", "on"]),
-  maxSubagents: z.number().int().min(1).max(8),
+  maxSubagents: z.number().int().min(1).max(MAX_SUBAGENTS),
   /** Kennungen der MCP-Server des Projekts (Entscheidung 0037); Standard keiner, höchstens 5 je Agent */
   mcpServers: z.array(z.string().regex(AGENT_ID_PATTERN, "MCP-Server-Kennung ungültig")).max(MAX_MCP_SERVERS_PER_AGENT, `Höchstens ${MAX_MCP_SERVERS_PER_AGENT} MCP-Server je Agent`).refine((l) => new Set(l).size === l.length, "MCP-Server doppelt zugeordnet"),
   enabled: z.boolean(),
@@ -163,12 +175,30 @@ export function checkLimits(agents: readonly Agent[], context: LimitContext): st
       if (foci.some((f) => f === "")) problems.push(`Rolle ${role}: Bei mehreren aktiven Agenten braucht jeder einen Schwerpunkt (focus)`);
       else if (new Set(foci.map((f) => f.toLowerCase())).size !== foci.length) problems.push(`Rolle ${role}: Die Schwerpunkte müssen sich unterscheiden`);
     }
+    for (const a of active.concat(agents.filter((x) => x.role === role && !x.enabled))) if (a.subagents === "on" && !isSubagentRole(role)) problems.push(`Agent ${a.id} (Rolle ${role}): Subagents sind für diese Rolle nicht erlaubt (nur Planer, Plan-Kritiker, Reviewer)`);
     const required = REQUIRED_ROLES.includes(role) || (role === "reviewer" && context.reviewEnabled);
     if (required && active.length === 0) problems.push(`Rolle ${role}: Mindestens ein aktiver Agent ist Pflicht`);
   }
   return problems;
 }
 
+/** Gespeicherte Werte über der Obergrenze (früher bis 8) werden beim Laden geklemmt statt die Datei zu verwerfen; nur das Schreiben validiert streng */
+const clampStored = (entry: unknown): unknown => {
+  if (entry === null || typeof entry !== "object") return entry;
+  const e = entry as { maxSubagents?: unknown };
+  return typeof e.maxSubagents === "number" && Number.isInteger(e.maxSubagents) && e.maxSubagents > MAX_SUBAGENTS ? { ...e, maxSubagents: MAX_SUBAGENTS } : entry;
+};
+const clampDefaults = (raw: unknown): unknown => {
+  if (raw === null || typeof raw !== "object") return raw;
+  const r = raw as { defaults?: unknown };
+  if (r.defaults === null || typeof r.defaults !== "object" || Array.isArray(r.defaults)) return raw;
+  return { ...r, defaults: Object.fromEntries(Object.entries(r.defaults).map(([k, v]) => [k, clampStored(v)])) };
+};
+const clampProject = (raw: unknown): unknown => {
+  if (raw === null || typeof raw !== "object") return raw;
+  const r = raw as { agents?: unknown };
+  return Array.isArray(r.agents) ? { ...r, agents: r.agents.map(clampStored) } : raw;
+};
 const defaultsFileSchema = z.object({ version: z.literal(1).default(1), defaults: z.record(defaultEntrySchema.partial().strict()).default({}) });
 const projectFileSchema = z.object({ version: z.literal(1).default(1), agents: z.array(projectAgentSchema).default([]) });
 
@@ -219,7 +249,7 @@ export class AgentStore {
   private chain: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly deps: { dataDir: string; log: Logger }) {
-    this.defaultsFile = new JsonFile(join(deps.dataDir, "agents.json"), (raw) => defaultsFileSchema.parse(raw), deps.log);
+    this.defaultsFile = new JsonFile(join(deps.dataDir, "agents.json"), (raw) => defaultsFileSchema.parse(clampDefaults(raw)), deps.log);
   }
 
   /** Gibt es `agents.json` (gültig)? Fehlt sie oder ist sie kaputt, läuft die Übernahme. */
@@ -256,7 +286,7 @@ export class AgentStore {
     if (!SAFE_PROJECT_ID.test(projectId)) throw new Error(`Ungültige Projektkennung: ${JSON.stringify(projectId.slice(0, 40))}`);
     let file = this.projectFiles.get(projectId);
     if (!file) {
-      file = new JsonFile(join(this.deps.dataDir, "projects", projectId, "agents.json"), (raw) => projectFileSchema.parse(raw), this.deps.log);
+      file = new JsonFile(join(this.deps.dataDir, "projects", projectId, "agents.json"), (raw) => projectFileSchema.parse(clampProject(raw)), this.deps.log);
       this.projectFiles.set(projectId, file);
     }
     return file;

@@ -31,12 +31,25 @@ export function describeAgentOptions(options: EffectiveAgentOptions): string {
   return `Modell: ${options.model ?? "Standard des Agents"} · Aufwand: ${options.effort ?? "Standard des Agents"}`;
 }
 
-/** Höchstzahl gleichzeitiger Subagents aus dem claim: `undefined` = aus (Feld fehlt, älterer Server oder ungültig; fail closed), sonst 1–8 (Standard 3, geklemmt) */
+/** Rollen, die Subagents nutzen dürfen (Entscheidung 0049, Baustein E); Duplikat von `SUBAGENT_ROLES` des Servers, der Worker traut dem Server nicht allein */
+export const SUBAGENT_ROLES: readonly string[] = [
+  "plan-critic",
+  "planner",
+  "reviewer",
+];
+/** Obergrenze gleichzeitiger Subagents (Entscheidung 0049); Duplikat von `MAX_SUBAGENTS` des Servers und `SUBAGENT_MAX` des Plugins */
+export const MAX_SUBAGENTS = 4;
+
+/**
+ * Höchstzahl gleichzeitiger Subagents aus dem claim: `undefined` = aus (Feld fehlt, älterer Server, Rolle fehlt oder ist nicht erlaubt; fail closed),
+ * sonst 1–4 (Standard 3, geklemmt)
+ */
 export function subagentLimit(agent: ClaimResponse["agentOptions"]): number | undefined {
   if (agent?.subagents !== "on") return undefined;
+  if (typeof agent.role !== "string" || !SUBAGENT_ROLES.includes(agent.role)) return undefined;
   const n = agent.maxSubagents;
   if (typeof n !== "number" || !Number.isFinite(n)) return 3;
-  return Math.min(8, Math.max(1, Math.trunc(n)));
+  return Math.min(MAX_SUBAGENTS, Math.max(1, Math.trunc(n)));
 }
 
 /** Zeile für das Live-Log: Agent und Hash der Konfiguration (nur mit Agentenbeschreibung des Servers) */
