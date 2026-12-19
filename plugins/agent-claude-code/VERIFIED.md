@@ -86,7 +86,7 @@ Aufbau: temporäres Repo mit `.claude/agents/pr-agent.md`, `CLAUDE_CONFIG_DIR` a
 - **Geprüft (vitest, ohne CLI und ohne Token):**
   - das Hook-Skript (`src/subagent-guard.ts`, `GUARD_SCRIPT`) mit echtem `node` und JSON-Eingaben: Zähler über `PreToolUse` (Aufruf von `Agent`/`Task`, belegt einen Platz), `SubagentStart`, `SubagentStop` (gibt den Platz frei) und `PostToolUseFailure` (Aufruf scheiterte vor dem Start); `PostToolUse` gibt keinen Platz mehr frei, weil Hintergrund-Subagents nach dem frühen `tool_result` weiterlaufen. Der (`max`+1)-te gleichzeitige Aufruf und ein Aufruf mit `agent_id` (Tiefe 2) werden abgelehnt; parallele Aufrufe unter Sperre ohne Verlust; kaputte Eingabe oder kaputter Zähler ⇒ Ablehnung (fail closed)
   - Dateimodi (Skript 0444, Verzeichnis 0555, `state/` 0700, echter Lauf des Anlegeskripts) und Integritätsprüfung (SHA-256 des Skripts, Form des Zählers)
-  - der Stream-Auswerter (mehr als `max` gleichzeitig, Verschachtelung über `parent_tool_use_id`, Hintergrund-Subagents bis zur Abschlussmeldung) mit **nachgebauten** Zeilen
+  - der Stream-Auswerter (mehr als `max` gleichzeitig, Verschachtelung über `parent_tool_use_id`, Hintergrund-Subagents bis zur Abschlussmeldung) mit **nachgebauten** Zeilen; ebenso die Übersetzung von `parent_tool_use_id` in `parentId` am `tool_call` (Baustein F, `test/translate.test.ts`): ob die CLI das Feld so liefert, bleibt mit der echten Messung (Baustein E) offen
   - Umgebung und `--settings` im Adapter mit Test-Prozess
 - **Nicht belegt** (braucht einen echten Lauf mit Token, Baustein E):
   - ob der `PreToolUse`-Hook den `Agent`-Aufruf sicher ablehnt (`permissionDecision: deny`) und ob Hooks in Subagents feuern (`agent_id` in der Eingabe)

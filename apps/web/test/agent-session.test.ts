@@ -64,6 +64,23 @@ describe("buildSession", () => {
     expect(flattenSteps(nested).map((s) => s.kind)).toEqual(["subagent", "command", "message"]);
   });
 
+  it("mehrere Subagents parallel (Werkzeug Agent): Kinder je parentId, Hinweise des Plugins bleiben als Nachricht auf oberster Ebene", () => {
+    const nested = buildSession([
+      line({ type: "message", text: "Subagents: bis zu 2" }, 0, 1),
+      line(tool("Agent", { description: "a" }, { id: "A1" }), 1, 2),
+      line(tool("Agent", { description: "b" }, { id: "A2" }), 1, 3),
+      line(tool("Read", { file_path: "/workspace/x.ts" }, { id: "R1", parentId: "A2" }), 2, 4),
+      line(tool("Bash", { command: "ls" }, { id: "B1", parentId: "A1" }), 2, 5),
+      line({ type: "message", text: "Subagents: abgelehnt: Tiefe" }, 3, 6),
+    ]);
+    expect(nested.map((s) => s.kind)).toEqual(["message", "subagent", "subagent", "message"]);
+    expect(nested[1]?.children.map((c) => c.kind)).toEqual(["command"]);
+    expect(nested[2]?.children.map((c) => [c.kind, c.depth])).toEqual([["read", 1]]);
+    expect(nested[0]?.depth).toBe(0);
+    expect(nested[3]?.summary).toBe("Subagents: abgelehnt: Tiefe");
+    expect(flattenSteps(filterSteps(nested, "commands")).map((s) => s.kind)).toEqual(["subagent", "command"]);
+  });
+
   it("unbekannte parentId bleibt oberste Ebene; Schlüssel auch ohne seq stabil", () => {
     const a = buildSession([line(tool("Bash", { command: "ls" }, { parentId: "?" }), 0), line({ type: "message", text: "m" }, 1)]);
     expect(a.map((s) => s.depth)).toEqual([0, 0]);
