@@ -168,10 +168,41 @@ describe("AgentForm", () => {
     expect((host.querySelector('input[name="fields"]') as HTMLInputElement).value).not.toContain("subagents");
   });
 
+  const can = { "claude-code": { subagents: true } };
+
   it("zeigt Subagents und Skills, wenn das Plugin sie kann", () => {
     const a = agent("sec", "reviewer");
-    render(<AgentForm {...props} agent={a} initial={a} />);
+    render(<AgentForm {...props} agent={a} initial={a} capabilities={can} />);
     for (const f of ["subagents", "maxSubagents", "skills", "invokeSkills", "effort"]) expect(q(`field-${f}`)).not.toBeNull();
+    expect((host.querySelector('input[name="maxSubagents"]') as HTMLInputElement).max).toBe("4");
+    expect(q("subagents-role-blocked")).toBeNull();
+  });
+
+  it("Subagents ohne Angabe des Plugins: unsichtbar (fail closed)", () => {
+    const a = agent("sec", "reviewer");
+    render(<AgentForm {...props} agent={a} initial={a} />);
+    expect(q("field-subagents")).toBeNull();
+    expect(q("subagents-role-blocked")).toBeNull();
+  });
+
+  it.each(["planner", "plan-critic", "reviewer"] as const)("%s zeigt die Subagents-Felder", (role) => {
+    const a = agent("x", role);
+    render(<AgentForm {...props} role={role} defaults={defaults[role]} agent={a} initial={a} capabilities={can} />);
+    for (const f of ["subagents", "maxSubagents"]) expect(q(`field-${f}`)).not.toBeNull();
+  });
+
+  it("Rolle ohne Subagents: keine Felder, Hinweis, nicht in fields", () => {
+    const a = agent("x", "implementer");
+    render(<AgentForm {...props} role="implementer" defaults={defaults.implementer} agent={a} initial={a} capabilities={can} />);
+    for (const f of ["subagents", "maxSubagents"]) expect(q(`field-${f}`)).toBeNull();
+    expect(q("subagents-role-blocked")).not.toBeNull();
+    expect((host.querySelector('input[name="fields"]') as HTMLInputElement).value).not.toContain("subagents");
+  });
+
+  it("Rolle ohne Subagents und Plugin ohne Fähigkeit: kein Hinweis", () => {
+    const a = agent("x", "implementer");
+    render(<AgentForm {...props} role="implementer" defaults={defaults.implementer} agent={a} initial={a} capabilities={{ "claude-code": { subagents: false } }} />);
+    expect(q("subagents-role-blocked")).toBeNull();
   });
 
   it("Rollenteil ist nur lesend: keine Eingabefelder, mit Ausgabedatei", () => {

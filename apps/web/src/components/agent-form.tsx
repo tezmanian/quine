@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Input, NativeSelect, Textarea } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useT } from "@/i18n/provider";
-import { MAX_FOCUS_LENGTH, MAX_PROMPT_LENGTH, fieldVisibility, focusRequired, hasUsage, isOverridden, skillsSummary, visibleFields } from "@/lib/agents";
+import { MAX_FOCUS_LENGTH, MAX_PROMPT_LENGTH, MAX_SUBAGENTS, fieldVisibility, focusRequired, hasUsage, isOverridden, skillsSummary, visibleFields } from "@/lib/agents";
 import { MAX_SERVERS_PER_AGENT } from "@/lib/mcp";
 import { modelLabel } from "@/lib/model-label";
 import type { AgentField, AgentFields, AgentHistoryEntry, AgentRoleId, AgentView, McpServerView, PluginCapabilities } from "@/lib/types";
@@ -248,7 +248,7 @@ export function AgentForm(props: AgentFormProps) {
   const [skills, setSkills] = useState(initial.skills);
   const [state, run, pending] = useActionState<ActionState | undefined, FormData>(project ? saveAgentAction : saveAgentDefaultsAction, undefined);
   const [resetState, reset, resetting] = useActionState(resetAgentFieldAction, undefined);
-  const vis = fieldVisibility(capabilities[plugin]);
+  const vis = fieldVisibility(capabilities[plugin], role);
   // Die Zuordnung der MCP-Server gibt es nur im Projekt und nur, wenn die Liste der Server vorliegt
   const showMcp = project && vis.mcpServers && props.mcpServers !== undefined;
   const shown = visibleFields(vis).filter((f) => f !== "mcpServers" || showMcp);
@@ -364,8 +364,13 @@ export function AgentForm(props: AgentFormProps) {
                 <span>{t("agents.field.subagentsHelp")}</span>
               </label>,
             )}
-            {row("maxSubagents", t("agents.field.maxSubagents"), <Input id={id("maxSubagents")} name="maxSubagents" type="number" min={1} max={8} step={1} defaultValue={initial.maxSubagents} className="w-24" disabled={disabled} />)}
+            {row("maxSubagents", t("agents.field.maxSubagents"), <Input id={id("maxSubagents")} name="maxSubagents" type="number" min={1} max={MAX_SUBAGENTS} step={1} defaultValue={initial.maxSubagents} className="w-24" disabled={disabled} />, t("agents.field.maxSubagentsHelp", { max: MAX_SUBAGENTS }))}
           </>
+        )}
+        {vis.subagentsRoleBlocked && (
+          <p className="text-xs text-muted-foreground" data-testid="subagents-role-blocked">
+            {t("agents.field.subagentsRoleBlocked")}
+          </p>
         )}
         {showMcp && row("mcpServers", t("mcp.agent.field"), <McpAssignment id={id("mcpServers")} servers={props.mcpServers ?? []} selected={initial.mcpServers ?? []} disabled={disabled} />, t("mcp.agent.help", { max: MAX_SERVERS_PER_AGENT }))}
         {row(

@@ -112,8 +112,10 @@
       "invokeSkills": "Skills ausdrücklich aufrufen",
       "invokeSkillsHelp": "Der Agent ruft verfügbare Skills zuerst auf.",
       "subagents": "Subagents",
-      "subagentsHelp": "Der Agent darf Unteragenten starten (gleiche Sandbox und Rechte).",
+      "subagentsHelp": "Der Agent darf Unteragenten starten (nur Planer, Plan-Kritiker und Reviewer; gleiche Sandbox und Rechte).",
+      "subagentsRoleBlocked": "Subagents sind für diese Rolle nicht verfügbar.",
       "maxSubagents": "Höchstens gleichzeitig",
+      "maxSubagentsHelp": "1 bis {max}. Im ungünstigsten Fall laufen Worker-Parallelität × (1 + Höchstzahl) Prozesse gleichzeitig.",
       "enabled": "Aktiv",
       "enabledHelp": "Ausgeschaltete Agenten bleiben gespeichert, laufen aber nicht."
     },
@@ -168,7 +170,8 @@
       "name": "Der Name ist Pflicht (höchstens 80 Zeichen).",
       "focusLength": "Der Schwerpunkt darf höchstens 200 Zeichen lang sein.",
       "promptLength": "Der Zusatz-Prompt darf höchstens 8000 Zeichen lang sein.",
-      "maxSubagents": "Subagents: eine ganze Zahl von 1 bis 8.",
+      "maxSubagents": "Subagents: eine ganze Zahl von 1 bis 4.",
+      "subagentsRole": "Subagents sind für diese Rolle nicht verfügbar.",
       "focusRequired": "Bei mehreren aktiven Agenten dieser Rolle ist der Schwerpunkt Pflicht.",
       "tooMany": "Höchstens 5 aktive Agenten je Rolle.",
       "mcpTooMany": "Höchstens 5 MCP-Server je Agent."
