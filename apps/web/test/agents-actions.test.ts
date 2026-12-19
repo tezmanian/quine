@@ -154,6 +154,16 @@ describe("Agenten-Aktionen: Subagents", () => {
     expect(list[0]).not.toHaveProperty("maxSubagents");
   });
 
+  it("implementer mit gespeichertem subagents on: Speichern eines anderen Feldes gelingt und schreibt on nicht", async () => {
+    withCaps(true);
+    getProjectAgents.mockResolvedValue({ projectId: "p", version: "neu", inherited: false, agents: [{ ...agent("a", "implementer"), subagents: "on", overridden: ["subagents"] }], defaults, problems: [], skillSources: { paths: [], names: [] } });
+    putProjectAgents.mockResolvedValue({});
+    const r = await send("name", { name: "Neu" });
+    expect(r, JSON.stringify(r)).toMatchObject({ ok: true });
+    const list = putProjectAgents.mock.calls[0]?.[1] as Record<string, unknown>[];
+    expect(list[0]?.["subagents"]).not.toBe("on");
+  });
+
   it("Rolle ohne Subagents: subagents on im Formular wird abgelehnt", async () => {
     withCaps(true);
     setup("implementer");

@@ -676,6 +676,8 @@ export async function saveAgentAction(_prev: ActionState | undefined, form: Form
     const values = valuesFromForm(agentFormGetter(form));
     const id = isNew ? text(form, "id").trim() || suggestId(values.name ?? role, role, view.agents.map((a) => a.id)) : (current?.id ?? "");
     const merged = { ...(current ?? {}), ...values } as AgentFormValues;
+    // Die Rollenprüfung für Subagents gilt nur, wenn das Feld im Formular stand; ein gespeicherter Wert allein blockiert das Speichern nicht.
+    if (values.subagents === undefined) delete merged.subagents;
     const others = view.agents.filter((a) => a.role === role && a.id !== id && a.enabled).length;
     const errors = validateAgentForm(merged, { role, ...(isNew ? { id, takenIds: view.agents.map((a) => a.id) } : {}), otherActive: others });
     if (Object.keys(errors).length > 0) {
