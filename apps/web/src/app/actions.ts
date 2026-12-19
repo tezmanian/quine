@@ -22,7 +22,7 @@ import { AUTH_COOKIE, NEXT_COOKIE, authCookieOptions, callbackUrl, isSecure, nex
 import { getAuthState } from "@/lib/auth-mode";
 import { SESSION_COOKIE, SESSION_TTL_MS, checkPassword, createSessionToken } from "@/lib/session";
 import { LOCAL_AUTH_PLUGIN, lacksAdmin, AGENT_FIELDS, AGENT_ROLE_IDS, type AgentField, type AgentRoleId, type PluginCheckPart, type PluginCheckResult, type RepoCheckResult, type SettingDef, type UserRoleName } from "@/lib/types";
-import { capabilitiesOf, entriesOf, entryFromForm, fieldVisibility, moveAgent, setEnabled, suggestId, validateAgentForm, valuesFromForm, visibleFields, type AgentFormValues } from "@/lib/agents";
+import { capabilitiesOf, entriesOf, entryFromForm, fieldVisibility, isSubagentRole, moveAgent, setEnabled, suggestId, validateAgentForm, valuesFromForm, visibleFields, type AgentFormValues } from "@/lib/agents";
 
 /** Ergebnis einer Aktion für `useActionState`: Meldung des Servers im Klartext, nie ein Token. */
 export interface ActionState {
@@ -683,8 +683,12 @@ export async function saveAgentAction(_prev: ActionState | undefined, form: Form
       return { ok: false, error: Object.values(fieldErrors).join(" "), fieldErrors };
     }
     const plugin = values.plugin ?? current?.plugin ?? view.defaults[role].plugin;
-    const vis = fieldVisibility(capabilitiesOf(plugins, plugin), role);
-    const hidden = AGENT_FIELDS.filter((f) => !visibleFields(vis).includes(f));
+    const caps = capabilitiesOf(plugins, plugin);
+    const vis = fieldVisibility(caps, role);
+    // Unbekannte Fähigkeiten (Plugin-Liste fehlt oder Plugin nicht gefunden) blenden Subagents nur aus; die gespeicherte Überschreibung bleibt.
+    // Verworfen wird nur bei `capabilities.subagents === false` oder unerlaubter Rolle.
+    const subagentsUnknown = caps === undefined && isSubagentRole(role);
+    const hidden = AGENT_FIELDS.filter((f) => !visibleFields(vis).includes(f) && !(subagentsUnknown && (f === "subagents" || f === "maxSubagents")));
     const entry = entryFromForm({ id, role, defaults: view.defaults[role], values, ...(current ? { current } : {}), unsupported: hidden });
     const result = isNew ? await api.addProjectAgent(projectId, { agent: entry }) : await api.putProjectAgents(projectId, entriesOf(view.agents).map((e) => (e.id === id ? entry : e)), formVersion(form));
     if (isNew) createdId = id;

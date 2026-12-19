@@ -171,4 +171,34 @@ describe("Agenten-Aktionen: Subagents", () => {
     const list = putProjectAgents.mock.calls[0]?.[1] as Record<string, unknown>[];
     expect(list[0]).not.toHaveProperty("subagents");
   });
+
+  const overridden = (role: string) => getProjectAgents.mockResolvedValue({ projectId: "p", version: "neu", inherited: false, agents: [{ ...agent("a", role), subagents: "on", maxSubagents: 2, overridden: ["subagents", "maxSubagents"] }], defaults, problems: [], skillSources: { paths: [], names: [] } });
+
+  it("listPlugins schlägt fehl: Überschreibung von subagents/maxSubagents bleibt beim Speichern eines anderen Feldes", async () => {
+    listPlugins.mockRejectedValue(new Error("down"));
+    overridden("planner");
+    putProjectAgents.mockResolvedValue({});
+    const r = await send("name", { name: "Neu" });
+    expect(r, JSON.stringify(r)).toMatchObject({ ok: true });
+    const list = putProjectAgents.mock.calls[0]?.[1] as Record<string, unknown>[];
+    expect(list[0]).toMatchObject({ subagents: "on", maxSubagents: 2 });
+  });
+
+  it("Plugin nicht gefunden: Überschreibung bleibt", async () => {
+    listPlugins.mockResolvedValue([]);
+    overridden("reviewer");
+    putProjectAgents.mockResolvedValue({});
+    await send("name", { name: "Neu" });
+    const list = putProjectAgents.mock.calls[0]?.[1] as Record<string, unknown>[];
+    expect(list[0]).toMatchObject({ subagents: "on", maxSubagents: 2 });
+  });
+
+  it("capabilities.subagents false verwirft die Überschreibung weiterhin", async () => {
+    withCaps(false);
+    overridden("planner");
+    putProjectAgents.mockResolvedValue({});
+    await send("name", { name: "Neu" });
+    const list = putProjectAgents.mock.calls[0]?.[1] as Record<string, unknown>[];
+    expect(list[0]).not.toHaveProperty("maxSubagents");
+  });
 });
