@@ -45,6 +45,11 @@ const clip = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n -
 /** Meldung eines abgelehnten Werkzeugs in einem `tool_result` (die CLI nennt die Ablehnung im Text). */
 const DENIAL = /(requested permissions? to use|haven'?t granted|requires? (?:user |your )?approval|auto-?denied|blocked by (?:a )?permission)/i;
 
+/** `tool_call` mit den additiven Feldern für das Live-Log der Subagents (Entscheidung 0049, Baustein F); das SDK kennt sie nicht. */
+type ToolCallEvent = Extract<AgentEvent, { type: "tool_call" }> & { id?: string; parentId?: string };
+
+const MAX_ID = 200;
+
 export interface FinishInfo {
   /** Exitcode des Prozesses */
   exitCode: number;
@@ -174,6 +179,9 @@ export class StreamTranslator {
     }
 
     const events: AgentEvent[] = [];
+    // Nur Nachrichten von Subagents tragen eine gültige `parent_tool_use_id` (String); alles andere entfällt.
+    const parent = str(e["parent_tool_use_id"]);
+    const parentId = parent === undefined || parent === "" ? undefined : clip(parent, MAX_ID);
     for (const block of content.filter(isObject)) {
       if (block["type"] === "text") {
         const t = str(block["text"])?.trim();
@@ -185,7 +193,14 @@ export class StreamTranslator {
         if (id !== undefined) this.pending.set(id, { name, input: block["input"], startedAt: Date.now() });
         // MCP-Aufrufe (Entscheidung 0037): Server und Werkzeug ins Live-Log, nie die Argumente (können Zugangsdaten enthalten)
         const mcp = parseMcpTool(name);
-        events.push({ type: "tool_call", name, input: mcp === undefined ? block["input"] : { server: mcp.server, tool: mcp.tool } });
+        const call: ToolCallEvent = {
+          type: "tool_call",
+          name,
+          input: mcp === undefined ? block["input"] : { server: mcp.server, tool: mcp.tool },
+          ...(id === undefined || id === "" ? {} : { id: clip(id, MAX_ID) }),
+          ...(parentId === undefined ? {} : { parentId }),
+        };
+        events.push(call);
       }
     }
     return events;

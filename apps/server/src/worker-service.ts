@@ -49,7 +49,14 @@ import type { EventQueue, TaskWorkflow } from "./workflow.js";
 
 export const agentEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("message"), text: z.string() }),
-  z.object({ type: z.literal("tool_call"), name: z.string(), input: z.unknown() }),
+  // `id`/`parentId`: Zuordnung der Aufrufe von Subagents im Live-Log (Entscheidung 0049, Baustein F); additiv und optional
+  z.object({
+    type: z.literal("tool_call"),
+    name: z.string(),
+    input: z.unknown(),
+    id: z.string().max(200).optional(),
+    parentId: z.string().max(200).optional(),
+  }),
   z.object({ type: z.literal("approval_request"), action: z.string(), risk: z.enum(["low", "high"]) }),
   z.object({ type: z.literal("file_change"), path: z.string() }),
   z.object({

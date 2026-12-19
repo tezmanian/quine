@@ -156,6 +156,20 @@ describe("Job: Zugangsdaten der Agenten aus dem Tresor (Entscheidung 0048, Baust
     expect(returned).toEqual([]); // keine Änderung: keine Rückgabe
   });
 
+  it("Maskieren eines tool_call behält id und parentId der Subagents (Entscheidung 0049, Baustein F)", async () => {
+    const { s } = await scenario({
+      claim: { agentSecrets: [grant()] },
+      build: () => [{ type: "tool_call", id: "B1", parentId: "A1", name: "bash", input: { cmd: `echo ${VAULT.refresh}` } } as AgentEvent],
+    });
+    const calls = s.calls("/events").flatMap((r) => {
+      const body = r.body as AgentEvent | AgentEvent[] | { events: AgentEvent[] };
+      return Array.isArray(body) ? body : "events" in body ? body.events : [body];
+    });
+    const call = calls.find((e) => e.type === "tool_call") as (AgentEvent & { id?: string; parentId?: string }) | undefined;
+    expect(call).toMatchObject({ id: "B1", parentId: "A1" });
+    expect(JSON.stringify(call)).not.toContain(VAULT.refresh);
+  });
+
   it("Capability agent-secrets im Claim-Header", async () => {
     const { s } = await scenario({});
     const claims = s.calls("/worker/claim");

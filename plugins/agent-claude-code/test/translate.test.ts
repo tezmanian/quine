@@ -35,9 +35,9 @@ describe("Ereignisse aus dem Stream", () => {
     const { events } = translate("success-write-file");
     expect(events).toEqual([
       { type: "message", text: "Ich lege die Datei README-test.md an." },
-      { type: "tool_call", name: "Write", input: { file_path: "/workspace/README-test.md", content: "Dies ist ein Test.\n" } },
+      { type: "tool_call", id: "toolu_01", name: "Write", input: { file_path: "/workspace/README-test.md", content: "Dies ist ein Test.\n" } },
       { type: "file_change", path: "README-test.md" },
-      { type: "tool_call", name: "Bash", input: { command: "git status --short\ncat README-test.md" } },
+      { type: "tool_call", id: "toolu_02", name: "Bash", input: { command: "git status --short\ncat README-test.md" } },
       { type: "message", text: "README-test.md ist angelegt." }, // „thinking“ erscheint nicht
       {
         type: "usage",
@@ -229,7 +229,7 @@ describe("Schwärzen, Kürzen, Sonderfälle", () => {
     const t = redacting();
     const input = { a: [1, { b: null }], c: "ü" };
     expect(t.feed(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "mcp__factory__ask", input }] } }))).toEqual([
-      { type: "tool_call", name: "mcp__factory__ask", input: { server: "factory", tool: "ask" } },
+      { type: "tool_call", id: "t1", name: "mcp__factory__ask", input: { server: "factory", tool: "ask" } },
     ]);
   });
 
@@ -348,5 +348,49 @@ describe("Subagents: Tokens und Kosten (Entscheidung 0049, Baustein C; Fixture n
     const events = result({ usage: {}, modelUsage: { a: { inputTokens: -5, outputTokens: "x" } } });
     expect(events.some((e) => e.type === "message")).toBe(false);
     expect(events[0]).toEqual({ type: "usage", models: [{ model: "a" }] });
+  });
+});
+
+describe("Live-Log der Subagents: id und parentId (Entscheidung 0049, Baustein F)", () => {
+  const assistantLine = (blocks: unknown[], parent?: unknown): string =>
+    JSON.stringify({ type: "assistant", ...(parent === undefined ? {} : { parent_tool_use_id: parent }), message: { content: blocks } });
+  const use = (id: string | undefined, name: string, input: unknown = {}) => ({ type: "tool_use", ...(id === undefined ? {} : { id }), name, input });
+
+  it("Agent-Aufruf mit id, Kind-Aufrufe mit parentId; oberste Ebene ohne parentId", () => {
+    const t = new StreamTranslator({ workspace: WORKSPACE, redact: (s) => s });
+    const top = t.feed(assistantLine([use("A1", "Agent", { description: "x" })], null));
+    const child = t.feed(assistantLine([use("B1", "Bash", { command: "ls" })], "A1"));
+    expect(top).toEqual([{ type: "tool_call", id: "A1", name: "Agent", input: { description: "x" } }]);
+    expect(child).toEqual([{ type: "tool_call", id: "B1", parentId: "A1", name: "Bash", input: { command: "ls" } }]);
+    expect(top[0]).not.toHaveProperty("parentId");
+  });
+
+  it("Alias Task wird gleich behandelt", () => {
+    const t = new StreamTranslator({ workspace: WORKSPACE, redact: (s) => s });
+    expect(t.feed(assistantLine([use("T1", "Task")]))).toEqual([{ type: "tool_call", id: "T1", name: "Task", input: {} }]);
+    expect(t.feed(assistantLine([use("T2", "Read")], "T1"))[0]).toMatchObject({ id: "T2", parentId: "T1" });
+  });
+
+  it("MCP-Aufruf im Subagent behält id/parentId, aber ohne Argumente", () => {
+    const t = new StreamTranslator({ workspace: WORKSPACE, redact: (s) => s });
+    expect(t.feed(assistantLine([use("M1", "mcp__factory__ask", { secret: "x" })], "A1"))).toEqual([
+      { type: "tool_call", id: "M1", parentId: "A1", name: "mcp__factory__ask", input: { server: "factory", tool: "ask" } },
+    ]);
+  });
+
+  it("Aufruf ohne id bleibt wie bisher", () => {
+    const t = new StreamTranslator({ workspace: WORKSPACE, redact: (s) => s });
+    expect(t.feed(assistantLine([use(undefined, "Bash", { command: "ls" })]))).toEqual([{ type: "tool_call", name: "Bash", input: { command: "ls" } }]);
+  });
+
+  it("nicht-String parent_tool_use_id wird ignoriert; lange Kennungen werden begrenzt", () => {
+    const t = new StreamTranslator({ workspace: WORKSPACE, redact: (s) => s });
+    for (const bad of [42, { a: 1 }, true, ""]) {
+      expect(t.feed(assistantLine([use("X", "Bash")], bad))[0]).not.toHaveProperty("parentId");
+    }
+    const long = "k".repeat(500);
+    const ev = t.feed(assistantLine([use(long, "Bash")], long))[0] as unknown as { id: string; parentId: string };
+    expect(ev.id.length).toBeLessThanOrEqual(200);
+    expect(ev.parentId.length).toBeLessThanOrEqual(200);
   });
 });

@@ -177,6 +177,23 @@ describe("POST /worker/runs/:id/events", () => {
     expect(ofType(h.events, "run.event")[1]?.event).toEqual({ type: "tool_call", name: "Read", input: { path: "a.ts" } });
   });
 
+  it("tool_call behält id und parentId (Subagents); zu lange Kennungen werden abgelehnt, ohne die Felder bleibt es gültig", async () => {
+    const h = await setup();
+    const p = await h.project();
+    await h.task(p.id);
+    const claim = await h.claim();
+    const ok = await h.sendEvents<{ accepted: number }>(claim, [
+      { type: "tool_call", id: "B1", parentId: "A1", name: "Bash", input: {} },
+      { type: "tool_call", name: "Read", input: {} },
+    ]);
+    expect(ok.status).toBe(200);
+    const calls = ofType(h.events, "run.event").map((e) => e.event);
+    expect(calls[0]).toEqual({ type: "tool_call", id: "B1", parentId: "A1", name: "Bash", input: {} });
+    expect(calls[1]).toEqual({ type: "tool_call", name: "Read", input: {} });
+    const bad = await h.sendEvents(claim, { type: "tool_call", id: "x".repeat(201), name: "Bash", input: {} });
+    expect(bad.status).toBe(400);
+  });
+
   it("approval_request wird zusätzlich als approval.requested gesendet", async () => {
     const h = await setup();
     const p = await h.project();
