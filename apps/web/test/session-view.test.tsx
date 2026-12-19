@@ -109,4 +109,46 @@ describe("SessionView", () => {
     render([...LINES, ev({ type: "message", text: "weiter" }, 8)]);
     expect(host.querySelector("[data-kind=command] [data-testid=step-detail]")).not.toBeNull();
   });
+
+  describe("Subagents (Entscheidung 0049, Baustein F)", () => {
+    const call = (name: string, id: string, parentId: string | undefined, input: Record<string, unknown>, sec: number): LogLine =>
+      ev({ type: "tool_call", name, input, id, ...(parentId ? { parentId } : {}) } as AgentEvent, sec);
+    const SUB: LogLine[] = [
+      ev({ type: "message", text: "Subagents: bis zu 2" }, 0),
+      call("Agent", "A1", undefined, { description: "Suche" }, 1),
+      call("Agent", "A2", undefined, { description: "Prüfung" }, 2),
+      call("Read", "R1", "A1", { file_path: "eins.ts" }, 3),
+      call("Read", "R2", "A2", { file_path: "zwei.ts" }, 4),
+      call("Bash", "B1", undefined, { command: "pnpm test" }, 5),
+    ];
+    const margin = (text: string) => (steps().find((s) => s.textContent?.includes(text)) as HTMLElement | undefined)?.style.marginLeft;
+
+    it("rückt Aufrufe der Subagents unter dem Agent-Schritt ein, mehrere parallel", () => {
+      render(SUB);
+      expect(steps().filter((s) => s.getAttribute("data-kind") === "subagent")).toHaveLength(2);
+      expect(margin("eins.ts")).toBe("16px");
+      expect(margin("zwei.ts")).toBe("16px");
+      expect(margin("pnpm test")).toBe("0px");
+    });
+
+    it("zeigt den Hinweis „Subagents: bis zu N“ im Log", () => {
+      render(SUB);
+      expect(host.textContent).toContain("Subagents: bis zu 2");
+    });
+
+    it("Suche zählt den Treffer im Kind, der Eltern-Schritt bleibt sichtbar", () => {
+      render(SUB);
+      type("eins.ts");
+      expect(host.querySelector("[data-testid=session-matches]")?.textContent).toBe("1 von 1 Treffern");
+      const texts = steps().map((s) => s.textContent ?? "");
+      expect(texts.some((t) => t.includes("Suche"))).toBe(true);
+      expect(texts.some((t) => t.includes("eins.ts"))).toBe(true);
+    });
+
+    it("Alias Task wird wie Agent behandelt", () => {
+      render([call("Task", "T1", undefined, { description: "Alt" }, 0), call("Read", "R9", "T1", { file_path: "x.ts" }, 1)]);
+      expect(steps()[0]?.getAttribute("data-kind")).toBe("subagent");
+      expect(margin("x.ts")).toBe("16px");
+    });
+  });
 });
